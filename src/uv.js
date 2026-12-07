@@ -27,6 +27,32 @@ export function boxUVFaces(size, uv) {
   };
 }
 
+/**
+ * Face rectangles for a cube, honouring Minecraft's mirror flag (CubeListBuilder.mirror()):
+ * the texture is mirrored across X, so east/west swap and every face is flipped horizontally.
+ */
+export function cubeUVRects(cube) {
+  const r = boxUVFaces(cube.size, cube.uv);
+  if (!cube.mirror) return r;
+  const flip = ([u1, v1, u2, v2]) => [u2, v1, u1, v2];
+  return { north: flip(r.north), south: flip(r.south), up: flip(r.up), down: flip(r.down), east: flip(r.west), west: flip(r.east) };
+}
+
+/** A cube whose UV is shared from another cube (mirrored copies) has a valid `uvSource`. */
+export function isLinked(cube) {
+  return !!cube.uvSource;
+}
+
+/** Copy shared UVs from their source cubes; drop links whose source is gone or differs in size. */
+export function syncLinkedUVs(doc) {
+  for (const c of doc.cubes()) {
+    if (!c.uvSource) continue;
+    const s = doc.get(c.uvSource);
+    if (s && s.type === 'cube' && !s.uvSource && sizesEqual(s.size, c.size)) c.uv = [...s.uv];
+    else delete c.uvSource;
+  }
+}
+
 /** Integer footprint (in texels) a cube's net needs. */
 export function footprint(size) {
   const [w, h, d] = size.map((x) => Math.abs(x));
@@ -148,13 +174,43 @@ export class TextureStore {
     this.memories = [];
     this.listeners = new Set();
     this.hasImage = false;
+    this.rev = 0;
   }
 
   get width() { return this.canvas.width; }
   get height() { return this.canvas.height; }
 
   onChange(fn) { this.listeners.add(fn); }
-  changed() { for (const fn of this.listeners) fn(); }
+  changed() {
+    this.rev++;
+    for (const fn of this.listeners) fn();
+  }
+
+  /** Undo snapshot of pixels + layout (pixels are cached per revision). */
+  snapshot() {
+    if (this._snapRev !== this.rev) {
+      this._snapRev = this.rev;
+      this._snap = { w: this.width, h: this.height, data: this.hasImage ? this.toDataURL() : null };
+    }
+    return { ...this._snap, layout: this.layout };
+  }
+
+  async restore(s) {
+    if (!s) return;
+    const token = (this._restoreToken = (this._restoreToken || 0) + 1);
+    const cur = this.snapshot();
+    this.layout = JSON.parse(JSON.stringify(s.layout || {}));
+    if (cur.data === s.data && cur.w === s.w && cur.h === s.h) return;
+    if (s.data) {
+      const img = await loadImage(s.data);
+      if (token !== this._restoreToken) return;
+      this.setImage(img);
+    } else {
+      this.resize(s.w, s.h, false);
+      this.clear();
+      this.changed();
+    }
+  }
 
   resize(w, h, keep = true) {
     const old = this.canvas;
@@ -191,6 +247,7 @@ export class TextureStore {
     const ctx = this.ctx;
     for (const c of cubes) {
       if (onlyIds && !onlyIds.has(c.id)) continue;
+      if (c.uvSource) continue;
       ctx.fillStyle = c.color;
       for (const r of Object.values(boxUVFaces(c.size, c.uv))) {
         const x0 = Math.floor(Math.min(r[0], r[2]) + 1e-6), x1 = Math.ceil(Math.max(r[0], r[2]) - 1e-6);

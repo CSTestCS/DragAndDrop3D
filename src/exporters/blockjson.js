@@ -1,7 +1,7 @@
 // Minecraft block / item JSON model export.
 // Block model space is 0..16 with the block centred on x/z = 8; the workspace centre maps there.
 import * as THREE from 'three';
-import { boxUVFaces } from '../uv.js';
+import { cubeUVRects } from '../uv.js';
 
 const DEG = Math.PI / 180;
 const ALLOWED = [-45, -22.5, 0, 22.5, 45];
@@ -33,7 +33,7 @@ export function exportBlockJson(doc, tex, opts = {}) {
     const to = [from[0] + cube.size[0], from[1] + cube.size[1], from[2] + cube.size[2]].map(r4);
     if ([...from, ...to].some((v) => v < -16 || v > 32)) warnings.push(`"${cube.name}" extends outside the -16..32 range allowed for block models.`);
     const faces = {};
-    const rects = boxUVFaces(cube.size, cube.uv);
+    const rects = cubeUVRects(cube);
     for (const name of ['north', 'east', 'south', 'west', 'up', 'down']) {
       const [u1, v1, u2, v2] = rects[name];
       faces[name] = { uv: [r4((u1 * 16) / W), r4((v1 * 16) / H), r4((u2 * 16) / W), r4((v2 * 16) / H)], texture: '#0' };

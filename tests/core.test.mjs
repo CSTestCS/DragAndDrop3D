@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { SceneDoc, makeCube, makeGroup, History } from '../src/model.js';
-import { packRects, footprint, boxUVFaces } from '../src/uv.js';
+import { packRects, footprint, boxUVFaces, cubeUVRects, syncLinkedUVs } from '../src/uv.js';
 import { exportJava } from '../src/exporters/java.js';
 import { exportBlockJson } from '../src/exporters/blockjson.js';
 import { exportBBModel } from '../src/exporters/bbmodel.js';
@@ -102,7 +102,7 @@ test('fbx export', () => {
   assert.match(fbx, /PolygonVertexIndex: \*24/);
 });
 
-test('history undo/redo and reparent keeps local transform', () => {
+test('history undo/redo and reparent keeps world position', () => {
   const doc = sampleDoc();
   const h = new History(() => doc.serialize(), (s) => doc.load(s));
   const horn = doc.cubes().find((c) => c.name === 'horn');
@@ -110,10 +110,68 @@ test('history undo/redo and reparent keeps local transform', () => {
   doc.reparent(horn.id, body.id);
   h.commit();
   assert.equal(doc.get(horn.id).parent, body.id);
-  assert.deepEqual(doc.get(horn.id).pivot, [2, 2, 0]);
+  assert.deepEqual(doc.get(horn.id).pivot, [2, -10, 0]);
   h.undo();
   assert.equal(doc.get(horn.id).parent, null);
   h.redo();
   assert.equal(doc.get(horn.id).parent, body.id);
   assert.equal(doc.reparent(body.id, body.id), false);
+});
+
+function worldCorners(doc, cube) {
+  const m = doc.worldMatrix(cube.id);
+  const out = [];
+  for (const x of [0, 1]) for (const y of [0, 1]) for (const z of [0, 1]) {
+    const p = [cube.from[0] + x * cube.size[0], cube.from[1] + y * cube.size[1], cube.from[2] + z * cube.size[2]];
+    const e = m.elements;
+    out.push([0, 1, 2].map((i) => Math.round((e[i] * p[0] + e[4 + i] * p[1] + e[8 + i] * p[2] + e[12 + i]) * 1000) / 1000));
+  }
+  return out;
+}
+const sortPts = (pts) => pts.map((p) => p.map((v) => Math.round(v * 100) / 100 || 0).join(',')).sort();
+function assertSame(a, b, msg) {
+  a.forEach((p, i) => p.forEach((v, j) => assert.ok(Math.abs(v - b[i][j]) < 0.002, `${msg || ''} ${v} vs ${b[i][j]}`)));
+}
+
+test('moving cubes in and out of rotated groups keeps them in place', () => {
+  const doc = new SceneDoc();
+  const g = doc.add(makeGroup({ name: 'g', pivot: [3, 7, -2], rotation: [20, -35, 10] }));
+  const c = doc.add(makeCube({ name: 'c', pivot: [5, 1, 4], rotation: [0, 0, 22.5], from: [0, 0, -1], size: [4, 2, 2] }));
+  const before = worldCorners(doc, c);
+  doc.reparent(c.id, g.id);
+  assertSame(worldCorners(doc, c), before);
+  const inner = doc.add(makeGroup({ name: 'inner', pivot: [1, 1, 1], rotation: [0, 45, 0] }), g.id);
+  doc.reparent(c.id, inner.id);
+  assertSame(worldCorners(doc, c), before);
+  doc.reparent(c.id, null);
+  assertSame(worldCorners(doc, c), before);
+});
+
+test('mirror reflects geometry across the workspace centre', () => {
+  for (const axis of [0, 1, 2]) {
+    const doc = new SceneDoc();
+    const g = doc.add(makeGroup({ name: 'g', pivot: [3, 7, -2], rotation: [20, -35, 10] }));
+    const c = doc.add(makeCube({ name: 'c', pivot: [5, 1, 4], rotation: [10, 0, 22.5], from: [0, 0, -1], size: [4, 2, 2] }), g.id);
+    const before = worldCorners(doc, c).map((p) => { const q = [...p]; q[axis] = Math.round(-q[axis] * 1000) / 1000 || 0; return q; });
+    doc.mirror(g.id, axis);
+    assert.deepEqual(sortPts(worldCorners(doc, c)), sortPts(before), 'axis ' + axis);
+  }
+});
+
+test('mirrored UVs swap east/west and flip horizontally; links follow source', () => {
+  const c = makeCube({ size: [8, 8, 8], uv: [0, 0], mirror: true });
+  const r = cubeUVRects(c);
+  assert.deepEqual(r.east, [24, 8, 16, 16]);
+  assert.deepEqual(r.west, [8, 8, 0, 16]);
+  assert.deepEqual(r.north, [16, 8, 8, 16]);
+  const doc = new SceneDoc();
+  const a = doc.add(makeCube({ size: [2, 2, 2], uv: [10, 4] }));
+  const b = doc.add(makeCube({ size: [2, 2, 2], uv: [0, 0], uvSource: a.id, mirror: true }));
+  syncLinkedUVs(doc);
+  assert.deepEqual(b.uv, [10, 4]);
+  b.size = [3, 2, 2];
+  syncLinkedUVs(doc);
+  assert.equal(b.uvSource, undefined);
+  const java = exportJava(doc, tex, {});
+  assert.match(java, /\.mirror\(\)\.addBox/);
 });

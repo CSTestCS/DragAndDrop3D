@@ -81,6 +81,14 @@
           <button data-action="duplicate" title="Duplicate (Ctrl+D)">Duplicate</button>
           <button data-action="delete" title="Delete (Del)">Delete</button>
         </div>
+        <div class="row-buttons mirror-row">
+          <span class="muted">Mirror</span>
+          <button data-action="mirrorX" title="Mirror the selection across the workspace centre on X (left/right)">X</button>
+          <button data-action="mirrorY" title="Mirror the selection across y = 0">Y</button>
+          <button data-action="mirrorZ" title="Mirror the selection across the workspace centre on Z (front/back)">Z</button>
+        </div>
+        <label class="check" title="Unchecked: the selection itself is flipped"><input type="checkbox" id="mirrorCopy" checked /> Make a mirrored copy</label>
+        <label class="check" title="The mirrored geometry reuses the original's UV, with the texture flipped (Minecraft mirror), instead of getting its own UV space"><input type="checkbox" id="mirrorUV" checked /> Mirror UV (share texture)</label>
         <div id="outliner"></div>
       </aside>
       <section id="center">

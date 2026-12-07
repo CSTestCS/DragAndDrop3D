@@ -57,6 +57,40 @@ export function localMatrix(node, target = new THREE.Matrix4()) {
   return target.compose(new THREE.Vector3(...node.pivot), q, new THREE.Vector3(1, 1, 1));
 }
 
+const r4 = (x) => {
+  const v = Math.round(x * 10000) / 10000;
+  return Object.is(v, -0) ? 0 : v;
+};
+
+/** Set a node's pivot/rotation from a (rotation + translation) matrix. */
+export function setLocalFromMatrix(node, m) {
+  const t = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
+  m.decompose(t, q, s);
+  const e = new THREE.Euler().setFromQuaternion(q, 'ZYX');
+  node.pivot = t.toArray().map(r4);
+  node.rotation = [e.x, e.y, e.z].map((a) => r4(a / DEG));
+}
+
+function reflection(axis) {
+  const s = [1, 1, 1];
+  s[axis] = -1;
+  return new THREE.Matrix4().makeScale(...s);
+}
+
+/** Mirror a node's *contents* in its own frame: M * L * M for children, box flip for cubes. */
+function mirrorContents(doc, node, axis) {
+  if (node.type === 'cube') {
+    node.from[axis] = r4(-(node.from[axis] + node.size[axis]));
+    return;
+  }
+  for (const id of node.children) {
+    const c = doc.get(id);
+    c.pivot[axis] = r4(-c.pivot[axis]);
+    for (let j = 0; j < 3; j++) if (j !== axis) c.rotation[j] = r4(-c.rotation[j]);
+    mirrorContents(doc, c, axis);
+  }
+}
+
 export class SceneDoc {
   constructor() {
     this.nodes = new Map();
@@ -116,11 +150,15 @@ export class SceneDoc {
     return false;
   }
 
-  /** Move a node into another group (or root). The node keeps its local transform. */
-  reparent(id, parentId, index = -1) {
+  /**
+   * Move a node into another group (or root). By default its transform is recalculated so
+   * it stays exactly where it is in the workspace.
+   */
+  reparent(id, parentId, index = -1, keepWorld = true) {
     if (id === parentId) return false;
     if (parentId && this.isAncestor(id, parentId)) return false;
     const node = this.nodes.get(id);
+    const world = keepWorld ? this.worldMatrix(id) : null;
     const oldList = this.childList(node.parent);
     const oi = oldList.indexOf(id);
     if (oi >= 0) oldList.splice(oi, 1);
@@ -128,7 +166,17 @@ export class SceneDoc {
     const list = this.childList(parentId);
     if (index < 0 || index > list.length) list.push(id);
     else list.splice(index, 0, id);
+    if (world) setLocalFromMatrix(node, this.parentWorldMatrix(id).invert().multiply(world));
     return true;
+  }
+
+  /** Mirror a node (and everything in it) across the workspace plane through 0 on `axis`. */
+  mirror(id, axis) {
+    const node = this.nodes.get(id);
+    const M = reflection(axis);
+    const world = M.clone().multiply(this.worldMatrix(id)).multiply(M);
+    setLocalFromMatrix(node, this.parentWorldMatrix(id).invert().multiply(world));
+    mirrorContents(this, node, axis);
   }
 
   /** Depth-first list of all nodes in outliner order. */

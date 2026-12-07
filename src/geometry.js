@@ -1,5 +1,5 @@
 // Cube face geometry in the cube's local frame, matching Minecraft's entity box UV mapping.
-import { boxUVFaces } from './uv.js';
+import { cubeUVRects } from './uv.js';
 
 export const FACE_NORMALS = {
   north: [0, 0, -1],
@@ -28,7 +28,7 @@ export function cubeFaces(cube) {
     up: [[lx, hy, lz], [hx, hy, lz], [hx, hy, hz], [lx, hy, hz]],
     down: [[lx, ly, hz], [hx, ly, hz], [hx, ly, lz], [lx, ly, lz]],
   };
-  const rects = boxUVFaces(cube.size, cube.uv);
+  const rects = cubeUVRects(cube);
   return Object.keys(corners).map((name) => {
     const [u1, v1, u2, v2] = rects[name];
     return {

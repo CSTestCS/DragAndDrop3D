@@ -104,3 +104,14 @@ body:not(.texture-mode) .texture-only:not(.model-only) { display: none; }
 #toasts { position: fixed; bottom: 34px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 6px; align-items: center; z-index: 200; pointer-events: none; }
 .toast { background: #30333b; border: 1px solid var(--border); border-radius: 5px; padding: 7px 14px; box-shadow: 0 4px 14px rgba(0,0,0,0.4); }
 .toast.error { border-color: var(--danger); }
+
+.muted { color: var(--muted); }
+.mirror-row button { min-width: 30px; }
+.grow { flex: 1; }
+.ref-pl { background: #22242a; border: 1px solid var(--border); border-radius: 4px; padding: 5px; margin: 6px 0 0; }
+.ref-pl.current { border-color: var(--accent); }
+.ref-pl .card-head { margin-bottom: 2px; }
+.crop-canvas { display: block; background: #15161a; cursor: crosshair; max-width: 100%; }
+#left { display: flex; flex-direction: column; }
+#left > * { flex: none; }
+#left #outliner { flex: 1 0 auto; }

@@ -1,7 +1,7 @@
 // Blockbench project export (.bbmodel, "Modded Entity" format with box UV).
 // Blockbench stores absolute coordinates as if every parent rotation were zero, so
 // positions are accumulated pivots.
-import { boxUVFaces } from '../uv.js';
+import { cubeUVRects } from '../uv.js';
 import { uid } from '../model.js';
 
 const r4 = (x) => {
@@ -20,7 +20,7 @@ export function exportBBModel(doc, tex, opts = {}) {
     const from = add(origin, cube.from);
     const to = add(from, cube.size);
     const faces = {};
-    const rects = boxUVFaces(cube.size, cube.uv);
+    const rects = cubeUVRects(cube);
     for (const f of ['north', 'east', 'south', 'west', 'up', 'down']) faces[f] = { uv: rects[f].map(r4), texture: tex.hasImage ? 0 : null };
     const el = {
       name: cube.name,
@@ -36,6 +36,7 @@ export function exportBBModel(doc, tex, opts = {}) {
       color: 0,
       origin: origin.map(r4),
       uv_offset: cube.uv.map(Math.round),
+      mirror_uv: !!cube.mirror,
       faces,
       type: 'cube',
       uuid: cube.id,

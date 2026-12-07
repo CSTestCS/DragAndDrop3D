@@ -60,6 +60,7 @@ export class UVEditor {
     const sel = new Set(this.app.selection);
     const order = [...cubes.filter((c) => sel.has(c.id)), ...cubes.filter((c) => !sel.has(c.id)).reverse()];
     for (const c of order) {
+      if (c.uvSource) continue;
       for (const r of Object.values(boxUVFaces(c.size, c.uv))) {
         const x0 = Math.min(r[0], r[2]), x1 = Math.max(r[0], r[2]), y0 = Math.min(r[1], r[3]), y1 = Math.max(r[1], r[3]);
         if (p.x >= x0 && p.x < x1 && p.y >= y0 && p.y < y1) return c;
@@ -137,12 +138,12 @@ export class UVEditor {
       this.drag = null;
       if (d?.kind === 'move' && d.moved) {
         if (this.carry) this.carryPixels(d.items);
-        this.app.commit();
         this.app.tex.changed();
-      } else if (d?.kind === 'paint') {
+        this.app.commit();
+      } else if (d?.kind === 'paint' && this.tool !== 'pick') {
         this.app.tex.hasImage = true;
         this.app.tex.changed();
-        this.app.markDirty();
+        this.app.commit();
       }
       this.draw();
     };
@@ -223,7 +224,8 @@ export class UVEditor {
       const cubes = this.app.doc.cubes();
       const order = [...cubes.filter((c) => !sel.has(c.id)), ...cubes.filter((c) => sel.has(c.id))];
       for (const c of order) {
-        const s = sel.has(c.id);
+        if (c.uvSource) continue;
+        const s = sel.has(c.id) || cubes.some((o) => o.uvSource === c.id && sel.has(o.id));
         const overflow = footprint(c.size)[0] + c.uv[0] > tex.width || footprint(c.size)[1] + c.uv[1] > tex.height;
         for (const [face, r] of Object.entries(boxUVFaces(c.size, c.uv))) {
           const x0 = Math.min(r[0], r[2]), x1 = Math.max(r[0], r[2]), y0 = Math.min(r[1], r[3]), y1 = Math.max(r[1], r[3]);

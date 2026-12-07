@@ -32,7 +32,13 @@ Development: `npm install`, then `npm start` (builds and launches Electron). Tes
 
 Locked views use an orthographic camera and show a pixel grid. The model's front faces north (−Z). The **Front** view looks at it from that side.
 
-**Reference images:** use *Import image…* in the right panel. Each image is assigned to a view and has a width (in pixels), an X/Y offset and an opacity. It shows behind the geometry when that view is locked. You can also show it in the 3D view.
+**Reference images:** use *Import image…* in the right panel. One image can be used on several views. Use *+ Use on another view* (or ⧉ to copy a placement's settings), so a single reference sheet with front, side and top drawings can feed every view. Each placement has its own settings:
+* **Region:** *Crop…* opens the image so you can drag the part of the sheet that belongs to that view.
+* **Width:** in model pixels. *1:1* makes one image pixel equal one model pixel.
+* **Offset, opacity and flip.**
+* **In 3D:** optionally show the placement in the free 3D view.
+
+A placement shows behind the geometry whenever its view is locked, so switching views switches the reference automatically. *Go* jumps to that view.
 
 **Opacity slider:** makes all geometry see-through so you can trace a reference.
 
@@ -45,6 +51,7 @@ If you pick one of these tools while in Free view, the camera snaps to the close
   1. Click the first corner. It snaps to a pixel corner.
   2. Click the second corner. It also snaps to a pixel corner. This edge sets the block's rotation.
   3. Click the third point. It is locked at 90° to the first edge and to whole-pixel lengths.
+     Right-click (or `Ctrl+Z`) removes the last placed point.
   4. The fourth corner is completed automatically. Set the depth, which is centred on 0 along the view axis.
 
   The block's rotation is the angle of the first edge, around the view's axis.
@@ -54,9 +61,14 @@ New geometry goes into the selected group if that group isn't rotated. Otherwise
 ## Editing
 
 * **Move (`W`), Rotate (`E`), Scale (`R`):** gizmo tools. **Pixel snap** (toolbar) snaps moves and sizes to whole pixels and rotation to the chosen angle (22.5° by default). Turn it off for free transforms. Scale resizes the cube about its pivot.
-* **Groups:** *+ Group*, or *Group sel.* (`Ctrl+G`). A group has its own pivot (origin) and rotation. Cubes inside keep their own transform, relative to the group. Drag rows in the outliner to re-parent or re-order, and double-click a name to rename it.
+* **Groups:** *+ Group*, or *Group sel.* (`Ctrl+G`). A group has its own pivot (origin) and rotation, and the transforms of the cubes inside are relative to it. Drag rows in the outliner to re-parent or re-order. Drop onto empty space below the rows to move something back to the root. Moving a cube into or out of a group never moves it in the workspace: its pivot and rotation are recalculated to compensate. Double-click a name to rename it.
+* **Mirror X / Y / Z:** mirrors the selection across the workspace centre on that axis. Rotations, pivots and whole groups are mirrored too.
+  * *Make a mirrored copy* (default) keeps the original. Unchecked, the selection itself is flipped. A copy's name swaps left/right, if present.
+  * *Mirror UV (share texture)* makes the copy reuse the original's UV with the texture flipped, like Minecraft's `mirror()`, instead of taking its own texture space. Auto UV pack keeps linked cubes on their source. *Unlink* in Properties gives a cube its own UV again.
+  * Minecraft can only flip textures across X, so Y/Z mirrors share the texture without flipping it.
 * **Properties panel:** set pivot, rotation, from, size, UV offset and **base colour** exactly. The base colour is a solid colour, not a texture.
-* `Ctrl+D` duplicate, `Del` delete, `Ctrl+Z` / `Ctrl+Y` undo/redo, `Ctrl+A` select all, `T` texture preview.
+* `Ctrl+Z` undo and `Ctrl+R` redo (also `Ctrl+Y` / `Ctrl+Shift+Z`). They work everywhere, even while a text field has focus. Texture edits (painting, packing, clearing, imports) are undoable too.
+* `Ctrl+D` duplicate, `Del` delete, `Ctrl+A` select all, `T` texture preview.
 
 ## Textures (Texture / UV mode)
 

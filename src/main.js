@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { SceneDoc, History, makeCube, makeGroup, uid } from './model.js';
-import { TextureStore, CANVAS_SIZES, autoPack, applyMemory, loadImage } from './uv.js';
+import { TextureStore, CANVAS_SIZES, autoPack, applyMemory, loadImage, syncLinkedUVs } from './uv.js';
 import { Viewport, VIEWS } from './viewport.js';
 import { UVEditor } from './uveditor.js';
 import { exportJava, JAVA_VERSIONS } from './exporters/java.js';
@@ -37,9 +37,10 @@ class App {
       fillNew: true,
     };
     this.history = new History(
-      () => ({ doc: this.doc.serialize() }),
+      () => ({ doc: this.doc.serialize(), tex: this.tex.snapshot() }),
       (s) => {
         this.doc.load(s.doc);
+        this.tex.restore(s.tex);
         this.selection = this.selection.filter((id) => this.doc.get(id));
         this.markDirty();
         this.refreshAll();
@@ -73,6 +74,7 @@ class App {
   }
 
   commit() {
+    syncLinkedUVs(this.doc);
     if (this.history.commit()) this.markDirty();
     this.refreshAll();
   }
@@ -116,6 +118,7 @@ class App {
   }
 
   onUVLiveEdit() {
+    syncLinkedUVs(this.doc);
     this.viewport.sync();
     this.renderInspector();
   }
@@ -123,6 +126,30 @@ class App {
   onPaintColorPicked(c) {
     $('paintColor').value = c;
     this.setUVTool('paint');
+  }
+
+  /** Commit whatever is being typed, then step back. Mid Point->Point, removes the last point. */
+  prepareHistoryStep() {
+    const a = document.activeElement;
+    if (this.depthPopupDone) {
+      // discard the live depth edit; undo will remove the new block itself
+      this.depthPopupDone = null;
+      $('depthPopup').classList.add('hidden');
+      a?.blur?.();
+      return;
+    }
+    if (a && (a.tagName === 'INPUT' || a.tagName === 'SELECT') && a.type !== 'checkbox') a.blur();
+  }
+
+  undo() {
+    if (this.viewport.undoPoint()) return;
+    this.prepareHistoryStep();
+    if (!this.history.undo()) toast('Nothing to undo');
+  }
+
+  redo() {
+    this.prepareHistoryStep();
+    if (!this.history.redo()) toast('Nothing to redo');
   }
 
   // ------------------------------------------------------------------ tools & views
@@ -150,6 +177,7 @@ class App {
     document.querySelectorAll('[data-view]').forEach((b) => b.classList.toggle('active', (b.dataset.view === 'free' && !view) || b.dataset.view === view));
     $('viewLabel').textContent = view ? `${VIEWS[view].label} (locked, orthographic)` : 'Free (perspective)';
     if (!view && (this.viewport.tool === 'box' || this.viewport.tool === 'point')) this.setTool('select');
+    if (this.refs) this.renderRefs();
   }
 
   setView(name) {
@@ -288,23 +316,79 @@ class App {
 
   duplicateSelection() {
     const newIds = [];
-    const clone = (id, parent, index) => {
-      const n = this.doc.get(id);
-      const copy = JSON.parse(JSON.stringify(n));
-      copy.id = uid();
-      copy.name = this.doc.uniqueName(n.name.replace(/\d+$/, '') || n.name);
-      if (copy.type === 'group') copy.children = [];
-      this.doc.add(copy, parent, index);
-      if (n.type === 'group') for (const c of n.children) clone(c, copy.id, -1);
-      return copy.id;
-    };
     for (const id of this.topLevelSelection()) {
       const n = this.doc.get(id);
       const list = this.doc.childList(n.parent);
-      newIds.push(clone(id, n.parent, list.indexOf(id) + 1));
+      newIds.push(this.cloneNode(id, n.parent, list.indexOf(id) + 1));
     }
     this.selection = newIds;
     this.commit();
+  }
+
+  /**
+   * Mirror the selection across the workspace centre on an axis. With "keep original" a
+   * mirrored copy is made; with "mirror UV" the copy shares the original's texture space
+   * (Minecraft's mirror flag) instead of getting its own UV.
+   */
+  mirrorSelection(axis) {
+    const ids = this.topLevelSelection();
+    if (!ids.length) return toast('Select something to mirror');
+    const copy = $('mirrorCopy').checked;
+    const shareUV = $('mirrorUV').checked;
+    const results = [];
+    for (const id of ids) {
+      if (copy) {
+        const n = this.doc.get(id);
+        const list = this.doc.childList(n.parent);
+        const pairs = [];
+        const newId = this.cloneNode(id, n.parent, list.indexOf(id) + 1, pairs, true);
+        this.doc.mirror(newId, axis);
+        for (const [orig, dup] of pairs) {
+          if (orig.type !== 'cube') continue;
+          if (shareUV) {
+            dup.uvSource = orig.uvSource || orig.id;
+            dup.mirror = axis === 0 ? !orig.mirror : !!orig.mirror;
+          } else {
+            delete dup.uvSource;
+            dup.mirror = false;
+          }
+        }
+        results.push(newId);
+      } else {
+        this.doc.mirror(id, axis);
+        if (shareUV && axis === 0) {
+          const flip = (n) => {
+            if (n.type === 'cube') n.mirror = !n.mirror;
+            else n.children.forEach((c) => flip(this.doc.get(c)));
+          };
+          flip(this.doc.get(id));
+        }
+        results.push(id);
+      }
+    }
+    this.selection = results;
+    this.commit();
+    const ax = 'XYZ'[axis];
+    if (shareUV && axis !== 0) toast(`Mirrored on ${ax}. Minecraft can only flip textures across X, so the texture is shared but not flipped.`, '', 5000);
+    else toast(`Mirrored on ${ax}${copy ? ' (copy)' : ''}${shareUV ? ', UV shared' : ''}`);
+  }
+
+  /** Deep-copy a node. `pairs` receives [original, copy] for every copied node. */
+  cloneNode(id, parent, index, pairs = [], mirrorName = false) {
+    const n = this.doc.get(id);
+    const copy = JSON.parse(JSON.stringify(n));
+    copy.id = uid();
+    let base = n.name;
+    if (mirrorName) {
+      const swapped = base.replace(/left|right|Left|Right|LEFT|RIGHT/g, (m) => ({ left: 'right', right: 'left', Left: 'Right', Right: 'Left', LEFT: 'RIGHT', RIGHT: 'LEFT' })[m]);
+      base = swapped !== base ? swapped : base + '_mirror';
+    } else base = base.replace(/\d+$/, '') || base;
+    copy.name = this.doc.uniqueName(base);
+    if (copy.type === 'group') copy.children = [];
+    this.doc.add(copy, parent, index);
+    pairs.push([n, copy]);
+    if (n.type === 'group') for (const c of n.children) this.cloneNode(c, copy.id, -1, pairs, mirrorName);
+    return copy.id;
   }
 
   // ------------------------------------------------------------------ outliner
@@ -466,6 +550,16 @@ class App {
         uvf.append(el('label', {}, ax.toUpperCase()), inp);
       });
       root.append(uvf);
+      const mir = el('input', { type: 'checkbox', checked: !!n.mirror });
+      mir.onchange = () => { n.mirror = mir.checked; this.commit(); };
+      root.append(el('div', { class: 'field' }, el('label', {}, 'Mirror UV'), mir, el('span', { class: 'hint' }, 'flip texture across X')));
+      const src = n.uvSource && this.doc.get(n.uvSource);
+      if (src) {
+        uvf.querySelectorAll('input').forEach((i) => { i.disabled = true; });
+        root.append(el('div', { class: 'field' }, el('label', {}, 'UV shared'),
+          el('span', { class: 'grow' }, `with "${src.name}"`),
+          el('button', { title: 'Give this cube its own UV space', onclick: () => { delete n.uvSource; n.mirror = false; this.commit(); toast('Unlinked; run Auto UV pack to give it its own space'); } }, 'Unlink')));
+      }
       const color = el('input', { type: 'color', value: n.color });
       color.oninput = () => {
         for (const id of this.selection) {
@@ -498,6 +592,10 @@ class App {
   }
 
   // ------------------------------------------------------------------ reference images
+  //
+  // An imported image can be placed on any number of views. Each placement has its own
+  // crop region, size, offset, opacity and flip, so one reference sheet containing the
+  // front, side and top drawings can feed every locked view.
 
   async addReference() {
     const f = await io.openFile(IMAGE_FILTER, 'base64');
@@ -506,54 +604,167 @@ class App {
     const mime = ext === 'jpg' ? 'image/jpeg' : `image/${ext}`;
     const dataURL = `data:${mime};base64,${f.data}`;
     const img = await loadImage(dataURL);
-    this.refs.push({
-      id: uid(),
-      name: f.name,
-      dataURL,
-      view: this.viewport.view || 'front',
-      width: img.width <= 128 ? img.width : 48,
-      offsetX: 0,
-      offsetY: img.width <= 128 ? (img.height / 2) : 24 * (img.height / img.width),
-      opacity: 0.6,
-      visible: true,
-      show3D: false,
-      depth: 0,
-    });
+    const ref = { id: uid(), name: f.name, dataURL, imgW: img.width, imgH: img.height, placements: [] };
+    this.refs.push(ref);
+    this.addPlacement(ref);
+  }
+
+  newPlacement(ref, view, crop = null) {
+    const [, , cw, ch] = crop || [0, 0, ref.imgW, ref.imgH];
+    const width = cw <= 128 ? cw : 48;
+    return {
+      id: uid(), view, crop,
+      width, offsetX: 0, offsetY: (width * ch) / cw / 2,
+      opacity: 0.6, visible: true, flip: false, show3D: false, depth: 0,
+    };
+  }
+
+  /** Add a placement of `ref` on the current locked view (or the first view it isn't on yet). */
+  addPlacement(ref, from = null) {
+    const used = new Set(ref.placements.map((p) => p.view));
+    let view = this.viewport.view;
+    if (!view || used.has(view)) view = Object.keys(VIEWS).find((v) => !used.has(v)) || 'front';
+    const pl = from ? { ...JSON.parse(JSON.stringify(from)), id: uid(), view } : this.newPlacement(ref, view);
+    ref.placements.push(pl);
     this.markDirty();
     this.viewport.syncRefs();
     this.renderRefs();
-    if (!this.viewport.view) this.setView(this.refs[this.refs.length - 1].view);
+    if (this.viewport.view !== view) this.setView(view);
+    return pl;
+  }
+
+  migrateRefs(refs) {
+    return (refs || []).map((r) => {
+      if (r.placements) return r;
+      const { view, width, offsetX, offsetY, opacity, visible, show3D, depth, ...rest } = r;
+      return { ...rest, placements: [{ id: uid(), view, crop: null, width, offsetX, offsetY, opacity, visible, flip: false, show3D, depth }] };
+    });
+  }
+
+  /** Visual crop picker: drag a rectangle on the image. Resolves [x, y, w, h] in image pixels, null for full image, undefined if cancelled. */
+  async pickCrop(ref, current) {
+    const img = await loadImage(ref.dataURL);
+    const scale = Math.min(620 / img.width, 420 / img.height, 8);
+    const cv = el('canvas', { class: 'crop-canvas', width: Math.round(img.width * scale), height: Math.round(img.height * scale) });
+    const ctx = cv.getContext('2d');
+    let rect = current ? [...current] : null;
+    const info = el('div', { class: 'hint' });
+    const draw = () => {
+      ctx.imageSmoothingEnabled = scale < 1;
+      ctx.clearRect(0, 0, cv.width, cv.height);
+      ctx.drawImage(img, 0, 0, cv.width, cv.height);
+      if (rect) {
+        const [x, y, w, h] = rect.map((v) => v * scale);
+        ctx.fillStyle = 'rgba(0,0,0,0.55)';
+        ctx.fillRect(0, 0, cv.width, y);
+        ctx.fillRect(0, y + h, cv.width, cv.height - y - h);
+        ctx.fillRect(0, y, x, h);
+        ctx.fillRect(x + w, y, cv.width - x - w, h);
+        ctx.strokeStyle = '#ffa53d';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x, y, w, h);
+        info.textContent = `Region: x ${rect[0]}, y ${rect[1]}, ${rect[2]} x ${rect[3]} px`;
+      } else info.textContent = 'Whole image. Drag to select the part of the sheet for this view.';
+    };
+    const toImg = (e) => {
+      const r = cv.getBoundingClientRect();
+      return [
+        Math.max(0, Math.min(img.width, Math.round(((e.clientX - r.left) / r.width) * img.width))),
+        Math.max(0, Math.min(img.height, Math.round(((e.clientY - r.top) / r.height) * img.height))),
+      ];
+    };
+    let start = null;
+    cv.onpointerdown = (e) => { cv.setPointerCapture(e.pointerId); start = toImg(e); };
+    cv.onpointermove = (e) => {
+      if (!start) return;
+      const p = toImg(e);
+      const x = Math.min(start[0], p[0]), y = Math.min(start[1], p[1]);
+      const w = Math.abs(p[0] - start[0]), h = Math.abs(p[1] - start[1]);
+      if (w >= 1 && h >= 1) rect = [x, y, w, h];
+      draw();
+    };
+    cv.onpointerup = () => { start = null; };
+    draw();
+    const full = el('button', { onclick: () => { rect = null; draw(); } }, 'Whole image');
+    const r = await modal('Choose the region for this view', el('div', {}, cv, info, el('div', { class: 'row-buttons' }, full)), [
+      { label: 'Cancel', value: 'cancel' },
+      { label: 'Use region', value: 'ok', primary: true },
+    ]);
+    if (r !== 'ok') return undefined;
+    return rect;
   }
 
   renderRefs() {
     const root = $('refs');
     root.replaceChildren();
+    const upd = () => { this.viewport.syncRefs(); this.markDirty(); };
     for (const ref of this.refs) {
-      const upd = () => { this.viewport.syncRefs(); this.markDirty(); };
-      const num = (label, key, step) => {
-        const i = el('input', { type: 'number', step, value: ref[key] });
-        i.oninput = () => { const v = parseFloat(i.value); if (!Number.isNaN(v)) { ref[key] = v; upd(); } };
-        return el('div', { class: 'field' }, el('label', {}, label), i);
-      };
-      const viewSel = el('select', {}, Object.entries(VIEWS).map(([k, v]) => el('option', { value: k }, v.label)));
-      viewSel.value = ref.view;
-      viewSel.onchange = () => { ref.view = viewSel.value; upd(); };
-      const op = el('input', { type: 'range', min: 0, max: 1, step: 0.05, value: ref.opacity });
-      op.oninput = () => { ref.opacity = parseFloat(op.value); upd(); };
-      const vis = el('input', { type: 'checkbox', checked: ref.visible });
-      vis.onchange = () => { ref.visible = vis.checked; upd(); };
-      const s3 = el('input', { type: 'checkbox', checked: ref.show3D });
-      s3.onchange = () => { ref.show3D = s3.checked; upd(); };
-      const del = el('button', { title: 'Remove reference', onclick: () => { this.refs = this.refs.filter((r) => r !== ref); upd(); this.renderRefs(); } }, '✕');
-      root.append(el('div', { class: 'card' },
-        el('div', { class: 'card-head' }, el('img', { class: 'thumb', src: ref.dataURL }), el('span', { class: 'grow', title: ref.name }, ref.name), del),
-        el('div', { class: 'field' }, el('label', {}, 'View'), viewSel),
-        num('Width (px)', 'width', 1),
-        num('Offset X', 'offsetX', 0.5),
-        num('Offset Y', 'offsetY', 0.5),
-        el('div', { class: 'field' }, el('label', {}, 'Opacity'), op),
-        el('div', { class: 'field' }, el('label', {}, 'Visible'), vis, el('label', {}, ' in 3D'), s3),
-        ref.show3D ? num('3D depth', 'depth', 1) : null));
+      const delImg = el('button', {
+        title: 'Remove this image and all its views',
+        onclick: () => { this.refs = this.refs.filter((r) => r !== ref); upd(); this.renderRefs(); },
+      }, '✕');
+      const card = el('div', { class: 'card' },
+        el('div', { class: 'card-head' }, el('img', { class: 'thumb', src: ref.dataURL }),
+          el('div', { class: 'grow' }, el('div', { title: ref.name }, ref.name), el('div', { class: 'memory-meta' }, `${ref.imgW || '?'}x${ref.imgH || '?'} · ${ref.placements.length} view(s)`)),
+          delImg),
+        el('div', { class: 'row-buttons' }, el('button', { title: 'Use this image on another view (with its own crop and placement)', onclick: () => this.addPlacement(ref) }, '+ Use on another view')));
+      for (const pl of ref.placements) {
+        const num = (label, key, step) => {
+          const i = el('input', { type: 'number', step, value: pl[key] });
+          i.oninput = () => { const v = parseFloat(i.value); if (!Number.isNaN(v)) { pl[key] = v; upd(); } };
+          return el('div', { class: 'field' }, el('label', {}, label), i);
+        };
+        const viewSel = el('select', {}, Object.entries(VIEWS).map(([k, v]) => el('option', { value: k }, v.label)));
+        viewSel.value = pl.view;
+        viewSel.onchange = () => { pl.view = viewSel.value; upd(); this.renderRefs(); };
+        const go = el('button', { title: 'Switch to this view', onclick: () => this.setView(pl.view) }, 'Go');
+        const op = el('input', { type: 'range', min: 0, max: 1, step: 0.05, value: pl.opacity });
+        op.oninput = () => { pl.opacity = parseFloat(op.value); upd(); };
+        const chk = (key, label, rerender) => {
+          const c = el('input', { type: 'checkbox', checked: pl[key] });
+          c.onchange = () => { pl[key] = c.checked; upd(); if (rerender) this.renderRefs(); };
+          return el('label', { class: 'muted' }, c, ' ' + label + ' ');
+        };
+        const crop = pl.crop ? `${pl.crop[2]}x${pl.crop[3]} @ ${pl.crop[0]},${pl.crop[1]}` : 'whole image';
+        const cropBtn = el('button', {
+          onclick: async () => {
+            const r = await this.pickCrop(ref, pl.crop);
+            if (r === undefined) return;
+            const oldW = pl.crop ? pl.crop[2] : ref.imgW;
+            const oneToOne = Math.abs(pl.width - oldW) < 1e-6;
+            pl.crop = r;
+            const [, , cw, ch] = r || [0, 0, ref.imgW, ref.imgH];
+            if (oneToOne || cw <= 128) pl.width = cw;
+            pl.offsetY = (pl.width * ch) / cw / 2;
+            upd();
+            this.renderRefs();
+          },
+        }, 'Crop…');
+        const oneToOne = el('button', {
+          title: 'One image pixel = one model pixel',
+          onclick: () => { pl.width = pl.crop ? pl.crop[2] : ref.imgW; upd(); this.renderRefs(); },
+        }, '1:1');
+        const dup = el('button', { title: 'Duplicate onto another view', onclick: () => this.addPlacement(ref, pl) }, '⧉');
+        const del = el('button', {
+          title: 'Remove this view',
+          onclick: () => {
+            ref.placements = ref.placements.filter((p) => p !== pl);
+            if (!ref.placements.length) this.refs = this.refs.filter((r) => r !== ref);
+            upd();
+            this.renderRefs();
+          },
+        }, '✕');
+        card.append(el('div', { class: 'ref-pl' + (this.viewport.view === pl.view ? ' current' : '') },
+          el('div', { class: 'card-head' }, viewSel, go, el('span', { class: 'grow' }), dup, del),
+          el('div', { class: 'field' }, el('label', {}, 'Region'), el('span', { class: 'grow muted' }, crop), cropBtn),
+          el('div', { class: 'field' }, el('label', {}, 'Width (px)'), num('', 'width', 1).lastChild, oneToOne),
+          num('Offset X', 'offsetX', 0.5),
+          num('Offset Y', 'offsetY', 0.5),
+          el('div', { class: 'field' }, el('label', {}, 'Opacity'), op),
+          el('div', { class: 'row-buttons' }, chk('visible', 'Visible'), chk('flip', 'Flip'), chk('show3D', 'In 3D', true)),
+          pl.show3D ? num('3D depth', 'depth', 1) : null));
+      }
+      root.append(card);
     }
   }
 
@@ -602,7 +813,8 @@ class App {
     const cubes = this.doc.cubes();
     if (!cubes.length) return toast('Nothing to pack');
     try {
-      const r = await autoPack(cubes, this.tex, { fillNew: this.settings.fillNew });
+      syncLinkedUVs(this.doc);
+      const r = await autoPack(cubes.filter((c) => !c.uvSource), this.tex, { fillNew: this.settings.fillNew });
       this.commit();
       this.uv.fit();
       toast(`Packed ${cubes.length} cube(s) into ${r.width}x${r.height}` + (r.restored ? ` – kept texture for ${r.restored}` : '') + (r.fresh ? `, ${r.fresh} new` : ''));
@@ -629,7 +841,7 @@ class App {
     this.tex.recordLayout(this.doc.cubes());
     this.settings.texturePreview = true;
     $('texturePreview').checked = true;
-    this.markDirty();
+    this.commit();
     this.viewport.sync();
     this.uv.fit();
     toast(`Imported ${f.name} (${img.width}x${img.height})`);
@@ -667,7 +879,7 @@ class App {
     }
     this.doc.load(data.doc);
     await this.tex.load(data.texture);
-    this.refs = data.refs || [];
+    this.refs = this.migrateRefs(data.refs);
     Object.assign(this.settings, data.settings || {});
     this.syncSettingInputs();
     this.selection = [];
@@ -818,8 +1030,8 @@ class App {
       open: () => this.openProject(),
       save: () => this.saveProject(false),
       saveAs: () => this.saveProject(true),
-      undo: () => this.history.undo(),
-      redo: () => this.history.redo(),
+      undo: () => this.undo(),
+      redo: () => this.redo(),
       addCube: () => this.addCube(),
       addGroup: () => this.addGroup(),
       groupSel: () => this.groupSelection(),
@@ -828,16 +1040,19 @@ class App {
       addRef: () => this.addReference(),
       autoUV: () => this.runAutoUV(),
       fillColors: () => {
+        this.tex.recordLayout(this.doc.cubes().filter((c) => !c.uvSource));
         this.tex.fillColors(this.doc.cubes());
-        this.tex.recordLayout(this.doc.cubes());
-        this.markDirty();
+        this.commit();
       },
       clearTex: () => {
         this.tex.clear();
         this.tex.layout = {};
         this.tex.changed();
-        this.markDirty();
+        this.commit();
       },
+      mirrorX: () => this.mirrorSelection(0),
+      mirrorY: () => this.mirrorSelection(1),
+      mirrorZ: () => this.mirrorSelection(2),
       importPng: () => this.importPng(),
       exportPng: () => this.exportPng(),
       saveMemory: () => this.saveMemory(),
@@ -872,7 +1087,7 @@ class App {
       for (const n of CANVAS_SIZES) sel.append(el('option', { value: n }, n));
       sel.onchange = () => {
         this.tex.resize(parseInt($('texW').value, 10), parseInt($('texH').value, 10), true);
-        this.markDirty();
+        this.commit();
         this.viewport.sync();
         this.uv.fit();
       };
@@ -891,6 +1106,20 @@ class App {
   }
 
   bindKeys() {
+    // Ctrl+Z = undo and Ctrl+R (also Ctrl+Y / Ctrl+Shift+Z) = redo work everywhere,
+    // including while a text field has focus.
+    document.addEventListener('keydown', (e) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const k = e.key.toLowerCase();
+      const isUndo = k === 'z' && !e.shiftKey;
+      const isRedo = k === 'r' || k === 'y' || (k === 'z' && e.shiftKey);
+      if (!isUndo && !isRedo) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (document.querySelector('.modal-backdrop') || this.viewport.tc.dragging || this.uv.drag) return;
+      if (isUndo) this.undo();
+      else this.redo();
+    }, true);
     document.addEventListener('keydown', (e) => {
       const t = e.target;
       if (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA') return;
@@ -900,9 +1129,7 @@ class App {
       const code = e.code;
       const digit = code.startsWith('Numpad') ? code.slice(6) : code.startsWith('Digit') ? code.slice(5) : null;
       let handled = true;
-      if (ctrl && k === 'z' && !e.shiftKey) this.history.undo();
-      else if (ctrl && (k === 'y' || (k === 'z' && e.shiftKey))) this.history.redo();
-      else if (ctrl && k === 's') this.saveProject(e.shiftKey);
+      if (ctrl && k === 's') this.saveProject(e.shiftKey);
       else if (ctrl && k === 'o') this.openProject();
       else if (ctrl && k === 'n') this.newProject();
       else if (ctrl && k === 'd') this.duplicateSelection();

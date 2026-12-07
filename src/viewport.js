@@ -144,6 +144,7 @@ export class Viewport {
 
     this.objs = new Map();
     this.refMeshes = new Map();
+    this.refTextures = new Map();
     this.view = null;
     this.tool = 'select';
     this.toolState = null;
@@ -332,7 +333,7 @@ export class Viewport {
       }
       e.obj.visible = node.visible;
       if (node.type === 'cube') {
-        const key = JSON.stringify([node.from, node.size, node.uv, this.app.tex.width, this.app.tex.height]);
+        const key = JSON.stringify([node.from, node.size, node.uv, !!node.mirror, this.app.tex.width, this.app.tex.height]);
         if (e.key !== key) {
           e.key = key;
           this.buildCubeGeometry(e, node);
@@ -466,39 +467,61 @@ export class Viewport {
   // ------------------------------------------------------------------ references
 
   syncRefs() {
-    const refs = this.app.refs;
     const seen = new Set();
-    for (const ref of refs) {
-      seen.add(ref.id);
-      let m = this.refMeshes.get(ref.id);
-      if (!m) {
-        const tex = new THREE.TextureLoader().load(ref.dataURL, () => this.syncRefs());
+    const seenTex = new Set();
+    for (const ref of this.app.refs) {
+      seenTex.add(ref.id);
+      let tex = this.refTextures.get(ref.id);
+      if (!tex) {
+        tex = new THREE.TextureLoader().load(ref.dataURL, () => this.syncRefs());
         tex.colorSpace = THREE.SRGBColorSpace;
-        const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide, depthWrite: false });
-        m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat);
-        m.userData.tex = tex;
-        this.refMeshes.set(ref.id, m);
-        this.refRoot.add(m);
+        tex.magFilter = THREE.NearestFilter;
+        this.refTextures.set(ref.id, tex);
       }
-      const img = m.userData.tex.image;
-      const aspect = img && img.width ? img.height / img.width : 1;
-      const { R, U, D } = viewBasis(ref.view);
-      m.quaternion.copy(basisQuaternion(R, U, D));
-      m.scale.set(ref.width, ref.width * aspect, 1);
-      m.position.set(0, 0, 0).addScaledVector(R, ref.offsetX).addScaledVector(U, ref.offsetY);
-      m.material.opacity = ref.opacity;
-      const locked = this.view === ref.view;
-      m.visible = ref.visible && (locked || (!this.view && ref.show3D));
-      m.material.depthTest = !locked;
-      m.renderOrder = locked ? -10 : 0;
-      if (!locked) m.position.addScaledVector(D, ref.depth || 0);
+      const img = tex.image;
+      const iw = img?.width || ref.imgW || 1, ih = img?.height || ref.imgH || 1;
+      for (const pl of ref.placements) {
+        seen.add(pl.id);
+        let m = this.refMeshes.get(pl.id);
+        if (!m) {
+          const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide, depthWrite: false });
+          m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat);
+          this.refMeshes.set(pl.id, m);
+          this.refRoot.add(m);
+        }
+        const [cx, cy, cw, ch] = pl.crop || [0, 0, iw, ih];
+        // crop via the plane's UVs (texture is shared between placements)
+        let u0 = cx / iw, u1 = (cx + cw) / iw;
+        if (pl.flip) [u0, u1] = [u1, u0];
+        const vt = 1 - cy / ih, vb = 1 - (cy + ch) / ih;
+        const uv = m.geometry.attributes.uv;
+        uv.setXY(0, u0, vt); uv.setXY(1, u1, vt); uv.setXY(2, u0, vb); uv.setXY(3, u1, vb);
+        uv.needsUpdate = true;
+        const aspect = cw > 0 ? ch / cw : 1;
+        const { R, U, D } = viewBasis(pl.view);
+        m.quaternion.copy(basisQuaternion(R, U, D));
+        m.scale.set(pl.width, pl.width * aspect, 1);
+        m.position.set(0, 0, 0).addScaledVector(R, pl.offsetX).addScaledVector(U, pl.offsetY);
+        m.material.opacity = pl.opacity;
+        const locked = this.view === pl.view;
+        m.visible = pl.visible && (locked || (!this.view && pl.show3D));
+        m.material.depthTest = !locked;
+        m.renderOrder = locked ? -10 : 0;
+        if (!locked) m.position.addScaledVector(D, pl.depth || 0);
+      }
     }
     for (const [id, m] of this.refMeshes) {
       if (!seen.has(id)) {
         m.removeFromParent();
-        m.userData.tex.dispose();
+        m.geometry.dispose();
         m.material.dispose();
         this.refMeshes.delete(id);
+      }
+    }
+    for (const [id, t] of this.refTextures) {
+      if (!seenTex.has(id)) {
+        t.dispose();
+        this.refTextures.delete(id);
       }
     }
   }
@@ -635,10 +658,30 @@ export class Viewport {
       this.createBox(start, end);
       return;
     }
+    if (d && !d.moved && d.button === 2 && this.tool === 'point' && this.toolState?.kind === 'point') {
+      this.undoPoint();
+      return;
+    }
     if (d && !d.moved && !d.gizmo && d.button === 0 && !(this.view && (this.tool === 'box' || this.tool === 'point'))) {
       const id = this.pick(e);
       this.app.select(id ? [id] : [], e.shiftKey || e.ctrlKey);
     }
+  }
+
+  /** Remove the most recently placed Point->Point point. Returns false if there was none. */
+  undoPoint() {
+    const st = this.toolState;
+    if (st?.kind !== 'point' || !st.points.length) return false;
+    st.points.pop();
+    if (!st.points.length) {
+      this.toolState = null;
+      this.clearPreview();
+      this.app.setStatus('Point removed. Click to place the first corner.');
+    } else {
+      this.updatePointPreview();
+      this.app.setStatus(`Point removed (${st.points.length} placed).`);
+    }
+    return true;
   }
 
   cancelTool() {
