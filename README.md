@@ -42,7 +42,7 @@ A placement shows behind the geometry whenever its view is locked, so switching 
 
 **Opacity slider:** makes all geometry see-through so you can trace a reference.
 
-**MC block** (toolbar): shows a 16×16×16 Minecraft block with a pixel grid, at the centre or beside the model, so you can judge size. It can't be selected and is never part of the model or exports.
+**MC block** (toolbar): shows a 16×16×16 Minecraft block with a pixel grid, under the floor (the ground block the model stands on, y −16 to 0; the default), on the floor at the centre, or beside the model, so you can judge size. It can't be selected and is never part of the model or exports.
 
 ## Creation tools (locked views only)
 

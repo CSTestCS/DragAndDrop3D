@@ -186,7 +186,7 @@ export class Viewport {
     box.renderOrder = 5;
     const edges = new THREE.LineSegments(new THREE.EdgesGeometry(box.geometry), new THREE.LineBasicMaterial({ color: 0x2c3a1e, transparent: true, opacity: 0.9 }));
     g.add(box, edges);
-    g.position.set(0, 8, 0);
+    g.position.set(0, -8, 0);
     g.visible = false;
     return g;
   }
@@ -194,7 +194,9 @@ export class Viewport {
   updateRefBlock() {
     const s = this.app.settings;
     this.refBlock.visible = !!s.refBlock;
-    this.refBlock.position.set(s.refBlockPos === 'beside' ? 24 : 0, 8, 0);
+    // 'under' (default): the ground block the model stands on, y -16..0
+    const pos = { under: [0, -8, 0], centre: [0, 8, 0], beside: [24, 8, 0] }[s.refBlockPos] || [0, -8, 0];
+    this.refBlock.position.set(...pos);
   }
 
   makeAxes() {

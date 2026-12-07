@@ -36,7 +36,7 @@ class App {
       defaultDepth: 4,
       fillNew: true,
       refBlock: false,
-      refBlockPos: 'centre',
+      refBlockPos: 'under',
     };
     this.history = new History(
       () => ({ doc: this.doc.serialize(), tex: this.tex.snapshot() }),
