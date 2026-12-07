@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+  <title>DragAndDrop3D</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app">
+    <header id="toolbar">
+      <div class="tb-group">
+        <button data-action="new" title="New project (Ctrl+N)">New</button>
+        <button data-action="open" title="Open project (Ctrl+O)">Open</button>
+        <button data-action="save" title="Save project (Ctrl+S)">Save</button>
+        <button data-action="saveAs" title="Save project as (Ctrl+Shift+S)">Save As</button>
+      </div>
+      <div class="tb-group">
+        <button data-action="undo" title="Undo (Ctrl+Z)">&#x21B6;</button>
+        <button data-action="redo" title="Redo (Ctrl+Y)">&#x21B7;</button>
+      </div>
+      <div class="tb-group" id="tools">
+        <button data-tool="select" title="Select (V)">Select</button>
+        <button data-tool="move" title="Move (W)">Move</button>
+        <button data-tool="rotate" title="Rotate (E)">Rotate</button>
+        <button data-tool="scale" title="Scale (R)">Scale</button>
+        <span class="tb-sep"></span>
+        <button data-tool="box" class="special" title="Box tool (B) – drag a rectangle in a locked view">Box</button>
+        <button data-tool="point" class="special" title="Point-to-point block (P) – 3 clicks in a locked view">Point&#x2192;Point</button>
+      </div>
+      <div class="tb-group" id="views">
+        <button data-view="free" title="Free orbit (5)">Free</button>
+        <button data-view="front" title="Front (1)">Front</button>
+        <button data-view="back" title="Back (Ctrl+1)">Back</button>
+        <button data-view="right" title="Right (3)">Right</button>
+        <button data-view="left" title="Left (Ctrl+3)">Left</button>
+        <button data-view="top" title="Top (7)">Top</button>
+        <button data-view="bottom" title="Bottom (Ctrl+7)">Bottom</button>
+      </div>
+      <div class="tb-group">
+        <label title="Snap move/scale to whole pixels and rotation to the chosen angle"><input type="checkbox" id="snap" checked /> Pixel snap</label>
+        <select id="rotSnap" title="Rotation snap angle">
+          <option value="22.5" selected>22.5°</option>
+          <option value="45">45°</option>
+          <option value="15">15°</option>
+          <option value="5">5°</option>
+          <option value="1">1°</option>
+        </select>
+        <label title="Move/rotate gizmo in local space"><input type="checkbox" id="localSpace" /> Local</label>
+      </div>
+      <div class="tb-group">
+        <label title="Geometry opacity">Opacity <input type="range" id="opacity" min="0.05" max="1" step="0.05" value="1" /></label>
+        <label title="Preview the texture on the model (T)"><input type="checkbox" id="texturePreview" /> Texture</label>
+      </div>
+      <div class="tb-group" id="modes">
+        <button data-mode="model" class="active">Model</button>
+        <button data-mode="texture">Texture / UV</button>
+      </div>
+      <div class="tb-group tb-right">
+        <div class="dropdown">
+          <button id="exportBtn">Export &#x25BE;</button>
+          <div class="dropdown-menu" id="exportMenu">
+            <button data-export="java">Java entity model (.java)</button>
+            <button data-export="json">Block / item model (.json)</button>
+            <button data-export="bbmodel">Blockbench project (.bbmodel)</button>
+            <button data-export="fbx">FBX (.fbx)</button>
+            <button data-export="png">Texture (.png)</button>
+          </div>
+        </div>
+      </div>
+    </header>
+    <main>
+      <aside id="left" class="panel">
+        <div class="panel-title">Outliner</div>
+        <div class="row-buttons">
+          <button data-action="addCube" title="Add an 8x8x8 cube">+ Cube</button>
+          <button data-action="addGroup" title="Add an empty group">+ Group</button>
+          <button data-action="groupSel" title="Put selection into a new group (Ctrl+G)">Group sel.</button>
+        </div>
+        <div class="row-buttons">
+          <button data-action="duplicate" title="Duplicate (Ctrl+D)">Duplicate</button>
+          <button data-action="delete" title="Delete (Del)">Delete</button>
+        </div>
+        <div id="outliner"></div>
+      </aside>
+      <section id="center">
+        <div id="workspace">
+          <div id="uvPane"></div>
+          <div id="viewport">
+            <div id="viewLabel"></div>
+            <div id="depthPopup" class="hidden">
+              <span class="dp-title">Set depth</span>
+              <label>Depth <input type="number" id="dpDepth" step="1" min="0" /></label>
+              <label>Center <input type="number" id="dpCenter" step="0.5" /></label>
+              <button id="dpOk">OK</button>
+            </div>
+          </div>
+        </div>
+        <div id="status">Ready</div>
+      </section>
+      <aside id="right" class="panel">
+        <section class="model-only texture-only">
+          <div class="panel-title">Properties</div>
+          <div id="inspector"></div>
+        </section>
+        <section class="model-only">
+          <div class="panel-title">Reference images</div>
+          <div class="row-buttons"><button data-action="addRef">Import image…</button></div>
+          <div id="refs"></div>
+        </section>
+        <section class="model-only">
+          <div class="panel-title">Tool settings</div>
+          <div class="field"><label>Default depth</label><input type="number" id="defaultDepth" value="4" min="0" step="1" /></div>
+          <p class="hint">Box and Point&#x2192;Point tools need a locked view (Front/Back/Left/Right/Top/Bottom). New geometry is centred on depth 0; set its depth right after creating it.</p>
+        </section>
+        <section class="texture-only">
+          <div class="panel-title">Texture</div>
+          <div class="field"><label>Canvas</label><select id="texW"></select><span>x</span><select id="texH"></select></div>
+          <div class="row-buttons">
+            <button data-action="autoUV" class="primary" title="Pack every cube's UV net into the smallest canvas">Auto UV pack</button>
+          </div>
+          <label class="check"><input type="checkbox" id="fillNew" checked /> Fill new UVs with block colours</label>
+          <div class="row-buttons">
+            <button data-action="fillColors" title="Paint every UV net with its block colour">Fill block colours</button>
+            <button data-action="clearTex">Clear</button>
+          </div>
+          <div class="row-buttons">
+            <button data-action="importPng">Import PNG…</button>
+            <button data-action="exportPng">Export PNG…</button>
+          </div>
+          <label class="check"><input type="checkbox" id="showNets" checked /> Show UV nets</label>
+          <label class="check"><input type="checkbox" id="carry" checked /> Move pixels with dragged UVs</label>
+          <div class="panel-title small">Edit</div>
+          <div class="row-buttons" id="uvTools">
+            <button data-uvtool="arrange" class="active" title="Drag UV nets">Arrange</button>
+            <button data-uvtool="paint" title="Paint pixels">Paint</button>
+            <button data-uvtool="erase" title="Erase pixels">Erase</button>
+            <button data-uvtool="pick" title="Pick colour">Pick</button>
+            <input type="color" id="paintColor" value="#ffffff" title="Paint colour" />
+          </div>
+          <div class="row-buttons"><button data-action="fitUV">Fit view</button></div>
+        </section>
+        <section class="texture-only">
+          <div class="panel-title">Texture memories</div>
+          <p class="hint">A memory stores the texture together with which cube each UV belongs to. When you Auto UV pack again, cubes that still match keep their pixels in their new location.</p>
+          <div class="row-buttons"><button data-action="saveMemory" class="primary">Save to memory…</button></div>
+          <div id="memories"></div>
+        </section>
+      </aside>
+    </main>
+  </div>
+  <div id="modalRoot"></div>
+  <div id="toasts"></div>
+  <script defer src="renderer.js"></script>
+</body>
+</html>

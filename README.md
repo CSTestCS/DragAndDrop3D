@@ -1,0 +1,91 @@
+# DragAndDrop3D
+
+A Windows desktop modeler for Minecraft models. You build models from pixel-snapped cubes in a 3D workspace, texture them with Minecraft's entity **box UV** layout, and export Java entity models, block/item JSON, Blockbench projects or FBX.
+
+Built with Electron and Three.js. One unit in the workspace is one Minecraft pixel (16 px = 1 block). The ground is at y = 0 and the workspace centre is x = z = 0.
+
+## Getting the .exe
+
+* **From GitHub Actions:** every push runs the *Build Windows app* workflow on a Windows runner. Download the `DragAndDrop3D-windows` artifact from the run. It contains:
+  * `DragAndDrop3D-Setup-x.y.z.exe`, the installer. It also registers `.dd3d` project files.
+  * `DragAndDrop3D-Portable-x.y.z.exe`, a single exe that runs without installing.
+* **Tagged releases:** push a tag such as `v1.0.0` and both exes are attached to a GitHub release.
+* **Build locally on Windows:**
+  ```
+  npm ci
+  npm run dist:win
+  ```
+  Output goes to `release/`.
+* **Build on Linux/macOS without Wine:** `npm run dist:win:zip` makes `release/DragAndDrop3D-x.y.z-win.zip`. Unzip it on Windows and run `DragAndDrop3D.exe`. This build has the default Electron icon.
+
+Development: `npm install`, then `npm start` (builds and launches Electron). Tests: `npm test`.
+
+## Workspace
+
+| Action | How |
+|---|---|
+| Orbit / pan / zoom (Free view) | Left-drag / right- or middle-drag / mouse wheel |
+| Lock the camera to a view | Toolbar, or `1` Front, `Ctrl+1` Back, `3` Right, `Ctrl+3` Left, `7` Top, `Ctrl+7` Bottom |
+| Unlock (Free orbit) | `5` or `0` |
+| Pan / zoom in a locked view | Drag (right/middle, or left with Select), wheel zooms to the cursor |
+| Frame selection | `F` |
+
+Locked views use an orthographic camera and show a pixel grid. The model's front faces north (−Z). The **Front** view looks at it from that side.
+
+**Reference images:** use *Import image…* in the right panel. Each image is assigned to a view and has a width (in pixels), an X/Y offset and an opacity. It shows behind the geometry when that view is locked. You can also show it in the 3D view.
+
+**Opacity slider:** makes all geometry see-through so you can trace a reference.
+
+## Creation tools (locked views only)
+
+If you pick one of these tools while in Free view, the camera snaps to the closest locked view.
+
+* **Box (`B`):** press on one pixel corner and drag to the opposite corner. Both points snap to the nearest pixel corner. Depth is ignored while drawing: the box is centred on the workspace centre (depth 0) along the view axis. When you release, a **Set depth** box appears where you can type the depth (and centre). Press Enter to confirm.
+* **Point → Point (`P`):** makes rotated blocks.
+  1. Click the first corner. It snaps to a pixel corner.
+  2. Click the second corner. It also snaps to a pixel corner. This edge sets the block's rotation.
+  3. Click the third point. It is locked at 90° to the first edge and to whole-pixel lengths.
+  4. The fourth corner is completed automatically. Set the depth, which is centred on 0 along the view axis.
+
+  The block's rotation is the angle of the first edge, around the view's axis.
+
+New geometry goes into the selected group if that group isn't rotated. Otherwise it goes to the root.
+
+## Editing
+
+* **Move (`W`), Rotate (`E`), Scale (`R`):** gizmo tools. **Pixel snap** (toolbar) snaps moves and sizes to whole pixels and rotation to the chosen angle (22.5° by default). Turn it off for free transforms. Scale resizes the cube about its pivot.
+* **Groups:** *+ Group*, or *Group sel.* (`Ctrl+G`). A group has its own pivot (origin) and rotation. Cubes inside keep their own transform, relative to the group. Drag rows in the outliner to re-parent or re-order, and double-click a name to rename it.
+* **Properties panel:** set pivot, rotation, from, size, UV offset and **base colour** exactly. The base colour is a solid colour, not a texture.
+* `Ctrl+D` duplicate, `Del` delete, `Ctrl+Z` / `Ctrl+Y` undo/redo, `Ctrl+A` select all, `T` texture preview.
+
+## Textures (Texture / UV mode)
+
+Every cube uses Minecraft's entity box-UV net (2·(w+d) × (d+h) texels from its UV offset), so textures work directly with `texOffs(u, v)`.
+
+* **Manual layout:** drag nets in the UV editor. They snap to whole texels. With *Move pixels with dragged UVs* on, the painted pixels move with the net.
+* **Auto UV pack:** packs every net into the smallest canvas and sets the canvas size. Sizes are 4, 8, 16, 32, 64… on each side.
+* **Fill block colours:** paints each net with its cube's base colour.
+* **Paint / Erase / Pick:** basic pixel editing.
+* **Import PNG… / Export PNG…:** load a texture to preview on the model (toggle *Texture* in the toolbar), or save the current one.
+* **Texture memories:** *Save to memory…* stores the texture together with which cube each UV region belongs to. When you add or remove geometry and run **Auto UV pack** again, every cube that still matches (same cube, same size) gets its old pixels copied into its new location. This works for the current texture and for every saved memory. Cubes that changed or are new are filled with their base colour. *Apply* reloads a memory and moves matching cubes back to the UVs it was painted for.
+
+## Files
+
+* **Save / Open (`Ctrl+S` / `Ctrl+O`):** `.dd3d` project files contain geometry, groups, the texture, memories and reference images.
+* **Export ▾**
+  * **Java entity model (.java):** a `LayerDefinition`-based `EntityModel` (Mojang mappings). You choose the target: 1.17–1.20.6, 1.21–1.21.1 or 1.21.2+. Unrotated cubes become boxes of their group's part, and rotated cubes become child parts. Root-level cubes go into a `bb_main` part.
+  * **Block / item model (.json):** the workspace centre maps to the block centre (8, 0, 8). Elements keep the box-UV face mapping and include `texture_size`. The exporter warns about multi-axis rotations and angles other than ±22.5/±45, which vanilla block models don't support.
+  * **Blockbench (.bbmodel):** a Modded Entity project with box UV, groups and the embedded texture.
+  * **FBX (.fbx):** ASCII FBX 7.4 with groups as nulls and cubes as meshes. Pivots, rotations and UVs are kept. The texture PNG is written next to it. 1 unit = 1 pixel.
+
+## Project layout
+
+```
+electron/      main process (window, native file dialogs) and preload bridge
+src/model.js   scene graph (groups/cubes), transforms, undo history
+src/viewport.js  Three.js workspace, locked views, Box & Point→Point tools, gizmos
+src/uv.js      box-UV maths, MaxRects packer, texture store and memories
+src/uveditor.js  2D UV/texture editor
+src/exporters/ java, block JSON, bbmodel and FBX writers
+tests/         unit tests (node --test)
+```
