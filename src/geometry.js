@@ -11,12 +11,22 @@ export const FACE_NORMALS = {
 };
 
 /**
+ * Physical box corners in the pivot frame. Inflate (Minecraft's CubeDeformation) grows the
+ * box on every side without changing its UV size.
+ */
+export function cubeBounds(cube) {
+  const g = cube.inflate || 0;
+  const lo = cube.from.map((v) => v - g);
+  const hi = cube.from.map((v, i) => v + cube.size[i] + g);
+  return [lo, hi];
+}
+
+/**
  * Returns faces: [{name, normal, corners:[TL,TR,BR,BL], uv:[[u,v] x4]}] where corners are
  * positions in the cube's pivot frame and uv are texel coordinates (v down).
  */
 export function cubeFaces(cube) {
-  const lo = cube.from;
-  const hi = [lo[0] + cube.size[0], lo[1] + cube.size[1], lo[2] + cube.size[2]];
+  const [lo, hi] = cubeBounds(cube);
   const [lx, ly, lz] = lo;
   const [hx, hy, hz] = hi;
   const corners = {

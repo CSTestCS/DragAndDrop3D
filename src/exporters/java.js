@@ -48,7 +48,7 @@ export function exportJava(doc, tex, opts = {}) {
     const min = [offset[0] + cube.from[0], offset[1] + cube.from[1], offset[2] + cube.from[2]];
     const s = cube.size;
     const m = cube.mirror;
-    return `.texOffs(${Math.round(cube.uv[0])}, ${Math.round(cube.uv[1])})${m ? '.mirror()' : ''}.addBox(${f(-(min[0] + s[0]))}, ${f(-(min[1] + s[1]))}, ${f(min[2])}, ${f(s[0])}, ${f(s[1])}, ${f(s[2])}, new CubeDeformation(0.0F))${m ? '.mirror(false)' : ''}`;
+    return `.texOffs(${Math.round(cube.uv[0])}, ${Math.round(cube.uv[1])})${m ? '.mirror()' : ''}.addBox(${f(-(min[0] + s[0]))}, ${f(-(min[1] + s[1]))}, ${f(min[2])}, ${f(s[0])}, ${f(s[1])}, ${f(s[2])}, new CubeDeformation(${f(cube.inflate || 0)}))${m ? '.mirror(false)' : ''}`;
   };
   const pose = (pivot, rot, isRoot) => {
     const o = [-pivot[0], isRoot ? 24 - pivot[1] : -pivot[1], pivot[2]];

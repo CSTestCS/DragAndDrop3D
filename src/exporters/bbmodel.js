@@ -37,6 +37,7 @@ export function exportBBModel(doc, tex, opts = {}) {
       origin: origin.map(r4),
       uv_offset: cube.uv.map(Math.round),
       mirror_uv: !!cube.mirror,
+      inflate: cube.inflate || 0,
       faces,
       type: 'cube',
       uuid: cube.id,

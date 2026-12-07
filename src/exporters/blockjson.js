@@ -29,8 +29,10 @@ export function exportBlockJson(doc, tex, opts = {}) {
       if (!ALLOWED.some((v) => Math.abs(v - a) < 1e-3)) warnings.push(`"${cube.name}" uses a ${r4(a)}° rotation; vanilla block models traditionally only accept -45, -22.5, 0, 22.5 or 45.`);
       rotation = { angle: r4(a), axis: 'xyz'[i], origin: [r4(t.x + 8), r4(t.y), r4(t.z + 8)] };
     }
-    const from = [t.x + cube.from[0] + 8, t.y + cube.from[1], t.z + cube.from[2] + 8].map(r4);
-    const to = [from[0] + cube.size[0], from[1] + cube.size[1], from[2] + cube.size[2]].map(r4);
+    // JSON models have no inflate, so it is baked into the element bounds
+    const g = cube.inflate || 0;
+    const from = [t.x + cube.from[0] + 8 - g, t.y + cube.from[1] - g, t.z + cube.from[2] + 8 - g].map(r4);
+    const to = [from[0] + cube.size[0] + 2 * g, from[1] + cube.size[1] + 2 * g, from[2] + cube.size[2] + 2 * g].map(r4);
     if ([...from, ...to].some((v) => v < -16 || v > 32)) warnings.push(`"${cube.name}" extends outside the -16..32 range allowed for block models.`);
     const faces = {};
     const rects = cubeUVRects(cube);

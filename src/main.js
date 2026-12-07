@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { SceneDoc, History, makeCube, makeGroup, uid } from './model.js';
 import { TextureStore, CANVAS_SIZES, autoPack, applyMemory, loadImage, syncLinkedUVs } from './uv.js';
-import { Viewport, VIEWS, depthStart } from './viewport.js';
+import { Viewport, VIEWS, viewBasis } from './viewport.js';
 import { UVEditor } from './uveditor.js';
 import { exportJava, JAVA_VERSIONS } from './exporters/java.js';
 import { exportBlockJson } from './exporters/blockjson.js';
@@ -35,6 +35,8 @@ class App {
       showNets: true,
       defaultDepth: 4,
       fillNew: true,
+      refBlock: false,
+      refBlockPos: 'centre',
     };
     this.history = new History(
       () => ({ doc: this.doc.serialize(), tex: this.tex.snapshot() }),
@@ -59,6 +61,7 @@ class App {
     this.bindKeys();
     this.bindPanels();
     this.bindNative();
+    this.bindDepthPanel();
     this.newProject(true);
     this.setTool('select');
     this.viewport.setView(null);
@@ -83,6 +86,7 @@ class App {
     this.viewport.sync();
     this.renderOutliner();
     this.renderInspector();
+    this.updateDepthPanel();
     this.uv.draw();
   }
 
@@ -115,6 +119,7 @@ class App {
 
   onLiveEdit() {
     this.renderInspector();
+    this.updateDepthPanel();
   }
 
   onUVLiveEdit() {
@@ -131,13 +136,6 @@ class App {
   /** Commit whatever is being typed, then step back. Mid Point->Point, removes the last point. */
   prepareHistoryStep() {
     const a = document.activeElement;
-    if (this.depthPopupDone) {
-      // discard the live depth edit; undo will remove the new block itself
-      this.depthPopupDone = null;
-      $('depthPopup').classList.add('hidden');
-      a?.blur?.();
-      return;
-    }
     if (a && (a.tagName === 'INPUT' || a.tagName === 'SELECT') && a.type !== 'checkbox') a.blur();
   }
 
@@ -161,14 +159,15 @@ class App {
       toast(`Snapped camera to ${VIEWS[v].label} view`);
     }
     this.viewport.setTool(tool);
+    this.updateDepthPanel();
     document.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('active', b.dataset.tool === tool));
     const hints = {
       select: 'Click to select (Shift: add). Free view: left-drag orbit, right/middle-drag pan, wheel zoom.',
       move: 'Drag the gizmo arrows to move. Pixel snap moves in whole pixels.',
       rotate: 'Drag the gizmo rings to rotate around the pivot.',
       scale: 'Drag the gizmo handles to resize the cube (from its pivot).',
-      box: 'Box: drag from one pixel corner to the opposite corner. Depth is centred on 0.',
-      point: 'Point→Point: click the 1st corner, the 2nd corner (sets the angle), then the height.',
+      box: 'Box: drag from one pixel corner to the opposite corner (depth centred on 0). Click a block to select it and change its depth.',
+      point: 'Point→Point: click the 1st corner, the 2nd (sets the angle), then the height. Right-click removes a point; Ctrl+click selects a block.',
     };
     this.setStatus(hints[tool]);
   }
@@ -181,7 +180,6 @@ class App {
   }
 
   setView(name) {
-    this.hideDepthPopup(true);
     this.viewport.setView(name === 'free' ? null : name);
   }
 
@@ -222,54 +220,81 @@ class App {
       groupPos = t.toArray();
       cube.pivot = cube.pivot.map((v, i) => Math.round((v - groupPos[i]) * 10000) / 10000);
     }
+    cube.depthAxis = axis;
+    cube.depthView = this.viewport.view;
     this.doc.add(cube, g ? g.id : null);
     this.selection = [cube.id];
     this.commit();
-    this.showDepthPopup(cube, axis, groupPos[axis] + cube.pivot[axis]);
+    const input = $('dpDepth');
+    input.focus();
+    input.select();
   }
 
-  showDepthPopup(cube, axis, worldPivotAxis) {
+  // ---- depth panel (Box / Point->Point tools)
+  //
+  // While a creation tool is active and a block is selected, its depth can be changed at any
+  // time. Depth is measured along the axis of the view the block was made in, so the user can
+  // draw a shape in one view, switch to another and thicken it while watching. The block grows
+  // equally in both directions, keeping its centre (odd depths give .5 coordinates).
+
+  depthAxisOf(cube) {
+    if (cube.depthAxis !== undefined) return cube.depthAxis;
+    return this.viewport.view ? viewBasis(this.viewport.view).axis : null;
+  }
+
+  setDepth(cube, depth) {
+    const a = this.depthAxisOf(cube);
+    if (a === null || a === undefined) return;
+    const d = Math.max(0, Math.round(depth * 10000) / 10000);
+    const centre = cube.from[a] + cube.size[a] / 2;
+    cube.size[a] = d;
+    cube.from[a] = Math.round((centre - d / 2) * 10000) / 10000;
+  }
+
+  updateDepthPanel() {
     const pop = $('depthPopup');
-    const depth = $('dpDepth');
-    const center = $('dpCenter');
-    depth.value = cube.size[axis];
-    center.value = Math.round((worldPivotAxis + cube.from[axis] + cube.size[axis] / 2) * 10000) / 10000;
-    pop.classList.remove('hidden');
-    const apply = () => {
-      const n = this.doc.get(cube.id);
-      if (!n) return;
-      const d = Math.max(0, parseFloat(depth.value) || 0);
-      const c = parseFloat(center.value) || 0;
-      n.size[axis] = d;
-      n.from[axis] = Math.round((depthStart(c, d, this.settings.snap) - worldPivotAxis) * 10000) / 10000;
+    const n = this.primary();
+    const tool = this.viewport.tool;
+    const axis = n?.type === 'cube' ? this.depthAxisOf(n) : null;
+    const show = (tool === 'box' || tool === 'point') && axis !== null && axis !== undefined;
+    pop.classList.toggle('hidden', !show);
+    if (!show) return;
+    const input = $('dpDepth');
+    if (document.activeElement !== input) input.value = n.size[axis];
+    const made = n.depthView ? ` · made in ${VIEWS[n.depthView].label} view` : '';
+    $('dpInfo').textContent = `${'XYZ'[axis]} axis${made} · ${n.name}`;
+  }
+
+  bindDepthPanel() {
+    const input = $('dpDepth');
+    const target = () => (this.primary()?.type === 'cube' ? this.primary() : null);
+    input.oninput = () => {
+      const n = target();
+      const v = parseFloat(input.value);
+      if (!n || Number.isNaN(v)) return;
+      this.setDepth(n, v);
       this.viewport.sync();
       this.renderInspector();
+      this.uv.draw();
     };
-    depth.oninput = apply;
-    center.oninput = apply;
-    this.depthPopupDone = () => {
-      apply();
-      pop.classList.add('hidden');
-      this.depthPopupDone = null;
-      if (pop.contains(document.activeElement)) this.viewport.canvas.focus();
-      this.commit();
-    };
-    $('dpOk').onclick = () => this.depthPopupDone?.();
-    const onKey = (e) => {
+    input.onchange = () => this.commit();
+    input.onkeydown = (e) => {
+      e.stopPropagation();
       if (e.key === 'Enter' || e.key === 'Escape') {
         e.preventDefault();
-        e.stopPropagation();
-        this.depthPopupDone?.();
+        input.blur();
+        this.viewport.canvas.focus();
       }
     };
-    depth.onkeydown = onKey;
-    center.onkeydown = onKey;
-    setTimeout(() => { depth.focus(); depth.select(); }, 0);
-  }
-
-  hideDepthPopup(commit) {
-    if (this.depthPopupDone && commit) this.depthPopupDone();
-    $('depthPopup').classList.add('hidden');
+    const step = (delta) => {
+      const n = target();
+      const a = n && this.depthAxisOf(n);
+      if (!n || a === null || a === undefined) return;
+      this.setDepth(n, n.size[a] + delta);
+      this.commit();
+    };
+    $('dpMinus').onclick = () => step(-1);
+    $('dpPlus').onclick = () => step(1);
   }
 
   addCube() {
@@ -544,6 +569,17 @@ class App {
     if (n.type === 'cube') {
       root.append(vec('From', 'from', 1));
       root.append(vec('Size', 'size', 1, 0));
+      const infl = el('input', { type: 'number', step: 0.05, value: n.inflate || 0 });
+      infl.dataset.path = 'inflate';
+      infl.oninput = () => {
+        const v = parseFloat(infl.value);
+        if (Number.isNaN(v)) return;
+        n.inflate = v;
+        this.viewport.sync();
+      };
+      infl.onchange = () => this.commit();
+      root.append(el('div', { class: 'field', title: 'Grows the block on every side without changing its texture size, like armour or a skin\'s second layer (Minecraft CubeDeformation). Typical: 0.25 or 0.5' },
+        el('label', {}, 'Inflate'), infl, el('span', { class: 'hint' }, 'px, keeps UV size')));
       const uvf = el('div', { class: 'field vec' }, el('label', {}, 'UV offset'));
       ['u', 'v'].forEach((ax, i) => {
         const inp = el('input', { type: 'number', step: 1, min: 0, value: n.uv[i] });
@@ -598,7 +634,7 @@ class App {
 
   readPath(n, path) {
     const [k, i] = path.split('.');
-    return n?.[k]?.[+i];
+    return i === undefined ? n?.[k] ?? 0 : n?.[k]?.[+i];
   }
 
   // ------------------------------------------------------------------ reference images
@@ -874,7 +910,7 @@ class App {
       doc: this.doc.serialize(),
       texture: this.tex.serialize(),
       refs: this.refs,
-      settings: { defaultDepth: this.settings.defaultDepth, opacity: this.settings.opacity, texturePreview: this.settings.texturePreview },
+      settings: { defaultDepth: this.settings.defaultDepth, opacity: this.settings.opacity, texturePreview: this.settings.texturePreview, refBlock: this.settings.refBlock, refBlockPos: this.settings.refBlockPos },
     });
   }
 
@@ -1032,6 +1068,9 @@ class App {
     $('defaultDepth').value = this.settings.defaultDepth;
     $('showNets').checked = this.settings.showNets;
     $('fillNew').checked = this.settings.fillNew;
+    $('refBlock').checked = this.settings.refBlock;
+    $('refBlockPos').value = this.settings.refBlockPos;
+    this.viewport.updateRefBlock();
   }
 
   bindToolbar() {
@@ -1089,6 +1128,8 @@ class App {
     $('defaultDepth').onchange = (e) => { s.defaultDepth = Math.max(0, parseFloat(e.target.value) || 0); };
     $('showNets').onchange = (e) => { s.showNets = e.target.checked; this.uv.draw(); };
     $('fillNew').onchange = (e) => { s.fillNew = e.target.checked; };
+    $('refBlock').onchange = (e) => { s.refBlock = e.target.checked; this.viewport.updateRefBlock(); };
+    $('refBlockPos').onchange = (e) => { s.refBlockPos = e.target.value; s.refBlock = true; $('refBlock').checked = true; this.viewport.updateRefBlock(); };
     $('carry').onchange = (e) => { this.uv.carry = e.target.checked; };
     $('paintColor').oninput = (e) => { this.uv.paintColor = e.target.value; };
 

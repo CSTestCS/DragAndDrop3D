@@ -29,6 +29,7 @@ export function makeCube(opts = {}) {
     size: [4, 4, 4],
     color: nextColor(),
     uv: [0, 0],
+    inflate: 0,
     visible: true,
     ...opts,
   };

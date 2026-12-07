@@ -42,11 +42,13 @@ A placement shows behind the geometry whenever its view is locked, so switching 
 
 **Opacity slider:** makes all geometry see-through so you can trace a reference.
 
+**MC block** (toolbar): shows a 16×16×16 Minecraft block with a pixel grid, at the centre or beside the model, so you can judge size. It can't be selected and is never part of the model or exports.
+
 ## Creation tools (locked views only)
 
 If you pick one of these tools while in Free view, the camera snaps to the closest locked view.
 
-* **Box (`B`):** press on one pixel corner and drag to the opposite corner. Both points snap to the nearest pixel corner. Depth is ignored while drawing: the box is centred on the workspace centre (depth 0) along the view axis. Odd depths are offset by half a pixel so every face stays on a pixel boundary. When you release, a **Set depth** box appears where you can type the depth (and centre). Press Enter to confirm.
+* **Box (`B`):** press on one pixel corner and drag to the opposite corner. Both points snap to the nearest pixel corner. Depth is ignored while drawing: the box is centred on the workspace centre (depth 0) along the view axis. When you release, the **Depth** box under the view is focused. Type the depth and press Enter. Odd depths stay centred, giving .5 coordinates.
 * **Point → Point (`P`):** makes rotated blocks.
   1. Click the first corner. It snaps to a pixel corner.
   2. Click the second corner. Its direction comes from the nearest pixel corner and sets the block's rotation. With Pixel snap on, the edge length is rounded to whole pixels, so the block's size stays pixel perfect.
@@ -58,14 +60,17 @@ If you pick one of these tools while in Free view, the camera snaps to the close
 
 New geometry goes into the selected group if that group isn't rotated. Otherwise it goes to the root.
 
+**Changing depth later:** while Box or Point→Point is active, the **Depth** box (− / value / +) stays at the bottom of the view for the selected block. Depth always runs along the axis of the view the block was *made* in, and the block grows equally in both directions around its centre. So you can draw a shape in Front, switch to Right or Top, and thicken it while seeing the result. With these tools active, select a block with a plain click (Box) or Ctrl+click (either tool), or use the outliner.
+
 ## Editing
 
 * **Move (`W`), Rotate (`E`), Scale (`R`):** gizmo tools. With **Pixel snap** on (toolbar):
   * Move steps one whole pixel at a time, and the geometry itself lands on the pixel grid. For a cube that isn't rotated (or is rotated by multiples of 90°), its box corners land on pixel corners. For rotated blocks and groups, the pivot does. This holds inside rotated or offset groups too. With *Local* on, moves step in whole pixels along the object's own axes.
-  * Scale resizes the cube live in whole pixels.
   * Rotate snaps to the chosen angle (22.5° by default).
 
-  Turn Pixel snap off for free transforms.
+  Turn Pixel snap off for free moves and rotations.
+
+  **Scale** always resizes in whole pixels, live, whether or not Pixel snap is on.
 * **Snap to pixels** (Properties panel) repairs existing geometry. It rounds sizes and box offsets to whole pixels and nudges the selection (and everything in selected groups) onto the pixel grid by less than a pixel. Select all (`Ctrl+A`) first to fix a whole model.
 * **Groups:** *+ Group*, or *Group sel.* (`Ctrl+G`). A group has its own pivot (origin) and rotation, and the transforms of the cubes inside are relative to it. Drag rows in the outliner to re-parent or re-order. Drop onto empty space below the rows to move something back to the root. Moving a cube into or out of a group never moves it in the workspace: its pivot and rotation are recalculated to compensate. Double-click a name to rename it.
 * **Mirror X / Y / Z:** mirrors the selection across the workspace centre on that axis. Rotations, pivots and whole groups are mirrored too.
@@ -73,6 +78,7 @@ New geometry goes into the selected group if that group isn't rotated. Otherwise
   * *Mirror UV (share texture)* makes the copy reuse the original's UV with the texture flipped, like Minecraft's `mirror()`, instead of taking its own texture space. Auto UV pack keeps linked cubes on their source. *Unlink* in Properties gives a cube its own UV again.
   * Minecraft can only flip textures across X, so Y/Z mirrors share the texture without flipping it.
 * **Properties panel:** set pivot, rotation, from, size, UV offset and **base colour** exactly. The base colour is a solid colour, not a texture.
+* **Inflate** (Properties): grows a block on every side by a fractional amount without changing its pixel/UV size, like Minecraft armour or a skin's second layer (`CubeDeformation`). Typical values are 0.25 and 0.5. Java and Blockbench exports keep it as inflate. Block JSON has no inflate, so it is baked into the element bounds.
 * `Ctrl+Z` undo and `Ctrl+R` redo (also `Ctrl+Y` / `Ctrl+Shift+Z`). They work everywhere, even while a text field has focus. Texture edits (painting, packing, clearing, imports) are undoable too.
 * `Ctrl+D` duplicate, `Del` delete, `Ctrl+A` select all, `T` texture preview.
 

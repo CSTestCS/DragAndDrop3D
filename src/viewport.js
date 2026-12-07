@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
-import { cubeFaces, quadOrder } from './geometry.js';
+import { cubeFaces, quadOrder, cubeBounds } from './geometry.js';
 import { makeCube, isAxisAligned } from './model.js';
 
 const DEG = Math.PI / 180;
@@ -115,6 +115,8 @@ export class Viewport {
     this.viewGrid.visible = false;
     this.scene.add(this.viewGrid);
     this.scene.add(this.makeAxes());
+    this.refBlock = this.makeRefBlock();
+    this.scene.add(this.refBlock);
 
     // tool helpers
     const lineMat = new THREE.LineBasicMaterial({ color: 0xffd24a, depthTest: false, transparent: true });
@@ -161,6 +163,38 @@ export class Viewport {
       requestAnimationFrame(loop);
     };
     loop();
+  }
+
+  /** A 16x16x16 Minecraft block with a pixel grid, purely for size reference. Never picked or exported. */
+  makeRefBlock() {
+    const c = document.createElement('canvas');
+    c.width = c.height = 128;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#7fa35a';
+    ctx.fillRect(0, 0, 128, 128);
+    ctx.fillStyle = 'rgba(0,0,0,0.28)';
+    for (let i = 0; i <= 16; i++) {
+      ctx.fillRect(i * 8 - (i === 16 ? 1 : 0), 0, 1, 128);
+      ctx.fillRect(0, i * 8 - (i === 16 ? 1 : 0), 128, 1);
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    const mat = new THREE.MeshLambertMaterial({ map: tex, transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide });
+    const g = new THREE.Group();
+    const box = new THREE.Mesh(new THREE.BoxGeometry(16, 16, 16), mat);
+    box.renderOrder = 5;
+    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(box.geometry), new THREE.LineBasicMaterial({ color: 0x2c3a1e, transparent: true, opacity: 0.9 }));
+    g.add(box, edges);
+    g.position.set(0, 8, 0);
+    g.visible = false;
+    return g;
+  }
+
+  updateRefBlock() {
+    const s = this.app.settings;
+    this.refBlock.visible = !!s.refBlock;
+    this.refBlock.position.set(s.refBlockPos === 'beside' ? 24 : 0, 8, 0);
   }
 
   makeAxes() {
@@ -333,7 +367,7 @@ export class Viewport {
       }
       e.obj.visible = node.visible;
       if (node.type === 'cube') {
-        const key = JSON.stringify([node.from, node.size, node.uv, !!node.mirror, this.app.tex.width, this.app.tex.height]);
+        const key = JSON.stringify([node.from, node.size, node.uv, !!node.mirror, node.inflate || 0, this.app.tex.width, this.app.tex.height]);
         if (e.key !== key) {
           e.key = key;
           this.buildCubeGeometry(e, node);
@@ -386,8 +420,7 @@ export class Viewport {
     g.setIndex(idx);
     e.mesh.geometry.dispose();
     e.mesh.geometry = g;
-    const [lx, ly, lz] = cube.from;
-    const [hx, hy, hz] = [lx + cube.size[0], ly + cube.size[1], lz + cube.size[2]];
+    const [[lx, ly, lz], [hx, hy, hz]] = cubeBounds(cube);
     const c = [[lx, ly, lz], [hx, ly, lz], [hx, hy, lz], [lx, hy, lz], [lx, ly, hz], [hx, ly, hz], [hx, hy, hz], [lx, hy, hz]];
     const edges = [0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6, 6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7];
     const ep = [];
@@ -469,25 +502,30 @@ export class Viewport {
     } else {
       // world grid: the anchor lands exactly on pixel corners on the dragged axes
       // (all three axes: geometry that started off the grid is pulled onto it as soon as it moves)
+      // A corner that sits exactly on a half pixel (centred odd depth) keeps that alignment.
       const target = st.anchorW.clone().add(d);
-      if (axis) ['x', 'y', 'z'].forEach((c) => { target[c] = Math.round(target[c]); });
+      if (axis) ['x', 'y', 'z'].forEach((c) => {
+        const a0 = st.anchorW[c];
+        const half = Math.abs(a0 - Math.floor(a0) - 0.5) < 1e-6;
+        target[c] = half ? Math.round(target[c] - 0.5) + 0.5 : Math.round(target[c]);
+      });
       pivotW = target.sub(st.anchorOffset);
     }
     obj.position.copy(pivotW.applyMatrix4(st.parentInv));
     obj.updateMatrixWorld();
   }
 
-  /** Scale gizmo: resize the cube live (whole pixels when snapping) instead of stretching it. */
+  /** Scale gizmo: resize the cube live, always in whole pixels, instead of stretching it. */
   applyScale(obj, node) {
     const st = this.dragStart;
     const s = obj.scale.toArray().map(Math.abs);
-    const snap = this.app.settings.snap;
-    const r4 = (x) => Math.round(x * 10000) / 10000;
-    node.size = st.size.map((v, i) => Math.max(0, snap ? Math.round(v * s[i]) : r4(v * s[i])));
+    // always whole pixels, regardless of the Pixel snap toggle
+    node.size = st.size.map((v, i) => Math.max(0, Math.round(v * s[i])));
     node.from = st.from.map((v, i) => {
       if (!st.size[i]) return v;
       const f = v * (node.size[i] / st.size[i]); // keep the box's position relative to the pivot
-      return snap ? Math.round(f) : r4(f);
+      const frac = v - Math.floor(v); // keep whole- or half-pixel alignment (centred odd depths)
+      return Math.round(f - frac) + frac;
     });
     obj.scale.set(1, 1, 1);
     this.sync();
@@ -652,6 +690,12 @@ export class Viewport {
       this.canvas.setPointerCapture(e.pointerId);
       return;
     }
+    if (e.button === 0 && creating && (e.ctrlKey || e.metaKey)) {
+      const id = this.pick(e);
+      this.app.select(id ? [id] : [], e.shiftKey);
+      this.down = null;
+      return;
+    }
     if (e.button === 0 && creating) {
       const p = this.planePoint(e);
       if (!p) return;
@@ -710,6 +754,12 @@ export class Viewport {
       const { start, end } = this.toolState;
       this.toolState = null;
       this.clearPreview();
+      if (d && !d.moved) {
+        // a plain click with the Box tool selects the block under the cursor
+        const id = this.pick(e);
+        this.app.select(id ? [id] : [], e.shiftKey);
+        return;
+      }
       this.createBox(start, end);
       return;
     }
@@ -784,7 +834,7 @@ export class Viewport {
     for (let i = 0; i < 3; i++) {
       if (i === axis) {
         pivot[i] = 0;
-        from[i] = depthStart(0, depth, this.app.settings.snap);
+        from[i] = -depth / 2; // centred on depth 0 (odd depths give .5)
         size[i] = depth;
       } else {
         pivot[i] = Math.floor((min[i] + max[i]) / 2);
@@ -884,7 +934,7 @@ export class Viewport {
     const l1 = local.getComponent(a1), l2 = local.getComponent(a2);
     from[a1] = r4(Math.min(0, l1)); size[a1] = r4(Math.abs(l1));
     from[a2] = r4(Math.min(0, l2)); size[a2] = r4(Math.abs(l2));
-    from[axis] = depthStart(0, depth, this.app.settings.snap); size[axis] = depth;
+    from[axis] = -depth / 2; size[axis] = depth;
     const rotation = [0, 0, 0];
     rotation[axis] = r4(phi / DEG);
     const cube = makeCube({ name: this.app.doc.uniqueName('block'), pivot: p1.toArray(), rotation, from, size });
@@ -901,12 +951,6 @@ export class Viewport {
     this.renderer.render(this.scene, this.camera);
     return this.canvas.toDataURL('image/png');
   }
-}
-
-/** Start of a depth range of `depth` pixels centred as close to `center` as whole pixels allow. */
-export function depthStart(center, depth, snap = true) {
-  const f = center - depth / 2;
-  return snap ? Math.floor(f + 0.5) : f;
 }
 
 export function fmt(x) {

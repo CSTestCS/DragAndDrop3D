@@ -191,3 +191,18 @@ test('snapToPixels puts geometry on the world grid', async () => {
   assert.ok([m[12], m[13], m[14]].every((v) => Math.abs(v - Math.round(v)) < 1e-6), 'rotated cube pivot on grid');
   void depthStart;
 });
+
+test('inflate grows geometry but not UV, and is exported', () => {
+  const doc = new SceneDoc();
+  const c = doc.add(makeCube({ name: 'layer', from: [-4, 0, -4], size: [8, 8, 8], inflate: 0.5, uv: [32, 0] }));
+  const faces = cubeFaces(c);
+  const xs = faces.flatMap((f) => f.corners.map((p) => p[0]));
+  assert.equal(Math.min(...xs), -4.5);
+  assert.equal(Math.max(...xs), 4.5);
+  assert.deepEqual(faces.find((f) => f.name === 'north').uv[0], [40, 8]); // UV still from an 8x8x8 box
+  assert.match(exportJava(doc, tex, {}), /\.texOffs\(32, 0\)\.addBox\(-4\.0F, -8\.0F, -4\.0F, 8\.0F, 8\.0F, 8\.0F, new CubeDeformation\(0\.5F\)\)/);
+  assert.equal(JSON.parse(exportBBModel(doc, tex, {})).elements[0].inflate, 0.5);
+  const json = JSON.parse(exportBlockJson(doc, tex, {}).text);
+  assert.deepEqual(json.elements[0].from, [3.5, -0.5, 3.5]);
+  assert.deepEqual(json.elements[0].to, [12.5, 8.5, 12.5]);
+});

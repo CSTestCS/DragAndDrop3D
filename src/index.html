@@ -51,6 +51,11 @@
       <div class="tb-group">
         <label title="Geometry opacity">Opacity <input type="range" id="opacity" min="0.05" max="1" step="0.05" value="1" /></label>
         <label title="Preview the texture on the model (T)"><input type="checkbox" id="texturePreview" /> Texture</label>
+        <label title="Show a 16x16x16 Minecraft block for scale (not part of the model)"><input type="checkbox" id="refBlock" /> MC block</label>
+        <select id="refBlockPos" title="Where the reference block sits">
+          <option value="centre">at centre</option>
+          <option value="beside">beside</option>
+        </select>
       </div>
       <div class="tb-group" id="modes">
         <button data-mode="model" class="active">Model</button>
@@ -96,11 +101,12 @@
           <div id="uvPane"></div>
           <div id="viewport">
             <div id="viewLabel"></div>
-            <div id="depthPopup" class="hidden">
-              <span class="dp-title">Set depth</span>
-              <label>Depth <input type="number" id="dpDepth" step="1" min="0" /></label>
-              <label>Center <input type="number" id="dpCenter" step="0.5" /></label>
-              <button id="dpOk">OK</button>
+            <div id="depthPopup" class="hidden" title="Grows/shrinks the selected block along the axis of the view it was made in, keeping it centred">
+              <span class="dp-title">Depth</span>
+              <button id="dpMinus" title="1 px thinner">&minus;</button>
+              <input type="number" id="dpDepth" step="1" min="0" />
+              <button id="dpPlus" title="1 px thicker">+</button>
+              <span id="dpInfo" class="muted"></span>
             </div>
           </div>
         </div>
@@ -119,7 +125,7 @@
         <section class="model-only">
           <div class="panel-title">Tool settings</div>
           <div class="field"><label>Default depth</label><input type="number" id="defaultDepth" value="4" min="0" step="1" /></div>
-          <p class="hint">Box and Point&#x2192;Point tools need a locked view (Front/Back/Left/Right/Top/Bottom). New geometry is centred on depth 0; set its depth right after creating it.</p>
+          <p class="hint">Box and Point&#x2192;Point need a locked view. New blocks are centred on depth 0. While either tool is active, the <b>Depth</b> box under the view changes the selected block's depth at any time (along the axis of the view it was made in, staying centred), so you can switch views and thicken it while watching. Select blocks with a plain click (Box) or Ctrl+click (both tools).</p>
         </section>
         <section class="texture-only">
           <div class="panel-title">Texture</div>
