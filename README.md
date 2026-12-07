@@ -46,10 +46,10 @@ A placement shows behind the geometry whenever its view is locked, so switching 
 
 If you pick one of these tools while in Free view, the camera snaps to the closest locked view.
 
-* **Box (`B`):** press on one pixel corner and drag to the opposite corner. Both points snap to the nearest pixel corner. Depth is ignored while drawing: the box is centred on the workspace centre (depth 0) along the view axis. When you release, a **Set depth** box appears where you can type the depth (and centre). Press Enter to confirm.
+* **Box (`B`):** press on one pixel corner and drag to the opposite corner. Both points snap to the nearest pixel corner. Depth is ignored while drawing: the box is centred on the workspace centre (depth 0) along the view axis. Odd depths are offset by half a pixel so every face stays on a pixel boundary. When you release, a **Set depth** box appears where you can type the depth (and centre). Press Enter to confirm.
 * **Point → Point (`P`):** makes rotated blocks.
   1. Click the first corner. It snaps to a pixel corner.
-  2. Click the second corner. It also snaps to a pixel corner. This edge sets the block's rotation.
+  2. Click the second corner. Its direction comes from the nearest pixel corner and sets the block's rotation. With Pixel snap on, the edge length is rounded to whole pixels, so the block's size stays pixel perfect.
   3. Click the third point. It is locked at 90° to the first edge and to whole-pixel lengths.
      Right-click (or `Ctrl+Z`) removes the last placed point.
   4. The fourth corner is completed automatically. Set the depth, which is centred on 0 along the view axis.
@@ -60,7 +60,13 @@ New geometry goes into the selected group if that group isn't rotated. Otherwise
 
 ## Editing
 
-* **Move (`W`), Rotate (`E`), Scale (`R`):** gizmo tools. **Pixel snap** (toolbar) snaps moves and sizes to whole pixels and rotation to the chosen angle (22.5° by default). Turn it off for free transforms. Scale resizes the cube about its pivot.
+* **Move (`W`), Rotate (`E`), Scale (`R`):** gizmo tools. With **Pixel snap** on (toolbar):
+  * Move steps one whole pixel at a time, and the geometry itself lands on the pixel grid. For a cube that isn't rotated (or is rotated by multiples of 90°), its box corners land on pixel corners. For rotated blocks and groups, the pivot does. This holds inside rotated or offset groups too. With *Local* on, moves step in whole pixels along the object's own axes.
+  * Scale resizes the cube live in whole pixels.
+  * Rotate snaps to the chosen angle (22.5° by default).
+
+  Turn Pixel snap off for free transforms.
+* **Snap to pixels** (Properties panel) repairs existing geometry. It rounds sizes and box offsets to whole pixels and nudges the selection (and everything in selected groups) onto the pixel grid by less than a pixel. Select all (`Ctrl+A`) first to fix a whole model.
 * **Groups:** *+ Group*, or *Group sel.* (`Ctrl+G`). A group has its own pivot (origin) and rotation, and the transforms of the cubes inside are relative to it. Drag rows in the outliner to re-parent or re-order. Drop onto empty space below the rows to move something back to the root. Moving a cube into or out of a group never moves it in the workspace: its pivot and rotation are recalculated to compensate. Double-click a name to rename it.
 * **Mirror X / Y / Z:** mirrors the selection across the workspace centre on that axis. Rotations, pivots and whole groups are mirrored too.
   * *Make a mirrored copy* (default) keeps the original. Unchecked, the selection itself is flipped. A copy's name swaps left/right, if present.

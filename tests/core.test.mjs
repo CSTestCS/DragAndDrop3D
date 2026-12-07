@@ -175,3 +175,19 @@ test('mirrored UVs swap east/west and flip horizontally; links follow source', (
   const java = exportJava(doc, tex, {});
   assert.match(java, /\.mirror\(\)\.addBox/);
 });
+
+test('snapToPixels puts geometry on the world grid', async () => {
+  const { depthStart } = await import('../src/viewport.js').catch(() => ({}));
+  const doc = new SceneDoc();
+  const g = doc.add(makeGroup({ name: 'g', pivot: [0.3, 0, 0.6], rotation: [0, 90, 0] }));
+  const c = doc.add(makeCube({ name: 'c', pivot: [0.4, 2.2, 0.7], from: [-2.5, 0.25, -2.5], size: [5, 4.4, 5] }), g.id);
+  const r = doc.add(makeCube({ name: 'r', pivot: [3.3, 1.6, 0], rotation: [0, 0, 30], from: [0, 0, -1.5], size: [9.43, 6, 3] }));
+  doc.snapToPixels(g.id);
+  doc.snapToPixels(r.id);
+  const on = (pts) => pts.every((p) => p.every((v) => Math.abs(v - Math.round(v)) < 1e-6));
+  assert.ok(on(worldCorners(doc, c)), 'grid-aligned cube corners on grid');
+  assert.deepEqual(r.size, [9, 6, 3]);
+  const m = doc.worldMatrix(r.id).elements;
+  assert.ok([m[12], m[13], m[14]].every((v) => Math.abs(v - Math.round(v)) < 1e-6), 'rotated cube pivot on grid');
+  void depthStart;
+});

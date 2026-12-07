@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { SceneDoc, History, makeCube, makeGroup, uid } from './model.js';
 import { TextureStore, CANVAS_SIZES, autoPack, applyMemory, loadImage, syncLinkedUVs } from './uv.js';
-import { Viewport, VIEWS } from './viewport.js';
+import { Viewport, VIEWS, depthStart } from './viewport.js';
 import { UVEditor } from './uveditor.js';
 import { exportJava, JAVA_VERSIONS } from './exporters/java.js';
 import { exportBlockJson } from './exporters/blockjson.js';
@@ -241,7 +241,7 @@ class App {
       const d = Math.max(0, parseFloat(depth.value) || 0);
       const c = parseFloat(center.value) || 0;
       n.size[axis] = d;
-      n.from[axis] = Math.round((c - worldPivotAxis - d / 2) * 10000) / 10000;
+      n.from[axis] = Math.round((depthStart(c, d, this.settings.snap) - worldPivotAxis) * 10000) / 10000;
       this.viewport.sync();
       this.renderInspector();
     };
@@ -371,6 +371,15 @@ class App {
     const ax = 'XYZ'[axis];
     if (shareUV && axis !== 0) toast(`Mirrored on ${ax}. Minecraft can only flip textures across X, so the texture is shared but not flipped.`, '', 5000);
     else toast(`Mirrored on ${ax}${copy ? ' (copy)' : ''}${shareUV ? ', UV shared' : ''}`);
+  }
+
+  /** Put the selection (and everything in selected groups) exactly on the pixel grid. */
+  snapSelectionToPixels() {
+    const ids = this.topLevelSelection();
+    if (!ids.length) return toast('Select something to snap');
+    const changed = ids.reduce((n, id) => n + this.doc.snapToPixels(id), 0);
+    this.commit();
+    toast(changed ? `Snapped ${changed} item(s) onto the pixel grid` : 'Already pixel perfect');
   }
 
   /** Deep-copy a node. `pairs` receives [original, copy] for every copied node. */
@@ -583,7 +592,8 @@ class App {
       },
     }, 'Pivot to centre');
     const frame = el('button', { onclick: () => this.viewport.frameSelection() }, 'Frame (F)');
-    root.append(el('div', { class: 'row-buttons' }, n.type === 'cube' ? center : null, frame));
+    const snapBtn = el('button', { title: 'Put the selection (and everything in selected groups) exactly on the pixel grid: whole-pixel sizes, corners on pixel corners', onclick: () => this.snapSelectionToPixels() }, 'Snap to pixels');
+    root.append(el('div', { class: 'row-buttons' }, n.type === 'cube' ? center : null, snapBtn, frame));
   }
 
   readPath(n, path) {

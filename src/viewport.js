@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { cubeFaces, quadOrder } from './geometry.js';
-import { makeCube } from './model.js';
+import { makeCube, isAxisAligned } from './model.js';
 
 const DEG = Math.PI / 180;
 
@@ -402,7 +402,7 @@ export class Viewport {
     const node = id && this.app.doc.get(id);
     const mode = { move: 'translate', rotate: 'rotate', scale: 'scale' }[this.tool];
     const s = this.app.settings;
-    this.tc.setTranslationSnap(s.snap ? 1 : null);
+    this.tc.setTranslationSnap(null); // snapping is done in onTransformChange (geometry-aware)
     this.tc.setRotationSnap(s.snap && s.rotSnap > 0 ? s.rotSnap * DEG : null);
     this.tc.setSpace(mode === 'scale' ? 'local' : s.localSpace ? 'local' : 'world');
     if (e && mode && !(mode === 'scale' && node.type !== 'cube')) {
@@ -425,7 +425,27 @@ export class Viewport {
   onTransformStart() {
     const obj = this.tc.object;
     if (!obj) return;
-    this.dragStart = { id: obj.userData.id };
+    const node = this.app.doc.get(obj.userData.id);
+    obj.updateWorldMatrix(true, false);
+    const pivotW = new THREE.Vector3().setFromMatrixPosition(obj.matrixWorld);
+    const q = obj.getWorldQuaternion(new THREE.Quaternion());
+    // Anchor: the point that must land on pixel corners. For a cube that is axis-aligned in
+    // the world this is its box corner; otherwise (rotated blocks, groups) it is the pivot.
+    let anchorW = pivotW.clone();
+    if (node?.type === 'cube' && isAxisAligned(obj.matrixWorld.elements)) {
+      anchorW = new THREE.Vector3(...node.from).applyMatrix4(obj.matrixWorld);
+    }
+    this.dragStart = {
+      id: obj.userData.id,
+      pivotW,
+      anchorOffset: anchorW.clone().sub(pivotW),
+      anchorW,
+      q,
+      qInv: q.clone().invert(),
+      parentInv: obj.parent.matrixWorld.clone().invert(),
+      size: node ? [...(node.size || [])] : [],
+      from: node ? [...(node.from || [])] : [],
+    };
   }
 
   readObjIntoNode(obj, node) {
@@ -434,12 +454,56 @@ export class Viewport {
     node.rotation = [obj.rotation.x, obj.rotation.y, obj.rotation.z].map((a) => r(a / DEG));
   }
 
+  /** Pixel snapping for the move gizmo: whole-pixel steps, with the geometry landing on the grid. */
+  snapTranslate(obj) {
+    const st = this.dragStart;
+    const axis = this.tc.axis || '';
+    obj.updateWorldMatrix(true, false);
+    const d = new THREE.Vector3().setFromMatrixPosition(obj.matrixWorld).sub(st.pivotW);
+    let pivotW;
+    if (this.tc.space === 'local') {
+      // whole-pixel steps along the object's own axes
+      const dl = d.applyQuaternion(st.qInv);
+      ['x', 'y', 'z'].forEach((c, i) => { if (axis.includes('XYZ'[i])) dl[c] = Math.round(dl[c]); });
+      pivotW = st.pivotW.clone().add(dl.applyQuaternion(st.q));
+    } else {
+      // world grid: the anchor lands exactly on pixel corners on the dragged axes
+      // (all three axes: geometry that started off the grid is pulled onto it as soon as it moves)
+      const target = st.anchorW.clone().add(d);
+      if (axis) ['x', 'y', 'z'].forEach((c) => { target[c] = Math.round(target[c]); });
+      pivotW = target.sub(st.anchorOffset);
+    }
+    obj.position.copy(pivotW.applyMatrix4(st.parentInv));
+    obj.updateMatrixWorld();
+  }
+
+  /** Scale gizmo: resize the cube live (whole pixels when snapping) instead of stretching it. */
+  applyScale(obj, node) {
+    const st = this.dragStart;
+    const s = obj.scale.toArray().map(Math.abs);
+    const snap = this.app.settings.snap;
+    const r4 = (x) => Math.round(x * 10000) / 10000;
+    node.size = st.size.map((v, i) => Math.max(0, snap ? Math.round(v * s[i]) : r4(v * s[i])));
+    node.from = st.from.map((v, i) => {
+      if (!st.size[i]) return v;
+      const f = v * (node.size[i] / st.size[i]); // keep the box's position relative to the pivot
+      return snap ? Math.round(f) : r4(f);
+    });
+    obj.scale.set(1, 1, 1);
+    this.sync();
+  }
+
   onTransformChange() {
     const obj = this.tc.object;
-    if (!obj) return;
+    if (!obj || !this.dragStart) return;
     const node = this.app.doc.get(obj.userData.id);
     if (!node) return;
-    if (this.tc.mode !== 'scale') this.readObjIntoNode(obj, node);
+    if (this.tc.mode === 'scale') {
+      if (node.type === 'cube') this.applyScale(obj, node);
+    } else {
+      if (this.tc.mode === 'translate' && this.app.settings.snap) this.snapTranslate(obj);
+      this.readObjIntoNode(obj, node);
+    }
     this.pivotHelper.position.setFromMatrixPosition(obj.matrixWorld);
     this.app.onLiveEdit();
   }
@@ -448,19 +512,9 @@ export class Viewport {
     const obj = this.tc.object;
     if (!obj) return;
     const node = this.app.doc.get(obj.userData.id);
-    if (node && this.tc.mode === 'scale' && node.type === 'cube') {
-      const s = obj.scale.toArray().map(Math.abs);
-      const snap = this.app.settings.snap;
-      const round = (x) => (snap ? Math.round(x) : Math.round(x * 10000) / 10000);
-      const newSize = node.size.map((v, i) => Math.max(0, round(v * s[i])));
-      // scale about the pivot, keeping the box's anchor proportional
-      const newFrom = node.from.map((v, i) => round(v * s[i]));
-      node.size = newSize;
-      node.from = newFrom;
-      obj.scale.set(1, 1, 1);
-    } else if (node) {
-      this.readObjIntoNode(obj, node);
-    }
+    if (node && this.tc.mode === 'scale') obj.scale.set(1, 1, 1);
+    else if (node) this.readObjIntoNode(obj, node);
+    this.dragStart = null;
     this.app.commit();
   }
 
@@ -629,7 +683,8 @@ export class Viewport {
     const p = this.planePoint(e);
     if (!p) return;
     let s = this.snapPoint(p);
-    if (this.tool === 'point' && this.toolState && this.toolState.points.length === 2) s = this.constrainThird(p);
+    if (this.tool === 'point' && this.toolState?.points.length === 2) s = this.constrainThird(p);
+    else if (this.tool === 'point' && this.toolState?.points.length === 1) s = this.snapSecond(p) || s;
     if (this.tool === 'box' || this.tool === 'point') {
       this.marker.visible = true;
       this.marker.position.copy(s);
@@ -729,7 +784,7 @@ export class Viewport {
     for (let i = 0; i < 3; i++) {
       if (i === axis) {
         pivot[i] = 0;
-        from[i] = -depth / 2;
+        from[i] = depthStart(0, depth, this.app.settings.snap);
         size[i] = depth;
       } else {
         pivot[i] = Math.floor((min[i] + max[i]) / 2);
@@ -747,7 +802,8 @@ export class Viewport {
     if (!this.toolState) this.toolState = { kind: 'point', points: [] };
     const pts = this.toolState.points;
     let s = this.snapPoint(raw);
-    if (pts.length === 1 && s.distanceTo(pts[0]) < 1e-6) return;
+    if (pts.length === 1) s = this.snapSecond(raw);
+    if (pts.length === 1 && (!s || s.distanceTo(pts[0]) < 1e-6)) return;
     if (pts.length === 2) {
       s = this.constrainThird(raw);
       if (s.distanceTo(pts[1]) < 1e-6) return;
@@ -761,6 +817,24 @@ export class Viewport {
     pts.push(s);
     this.toolState.hover = s;
     this.updatePointPreview();
+  }
+
+  /**
+   * Second point: the direction comes from the nearest pixel corner, and with pixel snap on
+   * the edge length is rounded to whole pixels so the block's size stays pixel perfect.
+   */
+  snapSecond(raw) {
+    const p1 = this.toolState.points[0];
+    const corner = this.snapPoint(raw);
+    const v = corner.clone().sub(p1);
+    const len = v.length();
+    if (len < 1e-6) return null;
+    if (!this.app.settings.snap) return corner;
+    const L = Math.round(len);
+    if (L < 1) return null;
+    const p = p1.clone().addScaledVector(v.normalize(), L);
+    // keep exact grid values where the edge is axis-aligned
+    return new THREE.Vector3(...p.toArray().map((x) => (Math.abs(x - Math.round(x)) < 1e-9 ? Math.round(x) : x)));
   }
 
   /** Third point: perpendicular to p1->p2 through p2, snapped to whole-pixel lengths. */
@@ -810,7 +884,7 @@ export class Viewport {
     const l1 = local.getComponent(a1), l2 = local.getComponent(a2);
     from[a1] = r4(Math.min(0, l1)); size[a1] = r4(Math.abs(l1));
     from[a2] = r4(Math.min(0, l2)); size[a2] = r4(Math.abs(l2));
-    from[axis] = -depth / 2; size[axis] = depth;
+    from[axis] = depthStart(0, depth, this.app.settings.snap); size[axis] = depth;
     const rotation = [0, 0, 0];
     rotation[axis] = r4(phi / DEG);
     const cube = makeCube({ name: this.app.doc.uniqueName('block'), pivot: p1.toArray(), rotation, from, size });
@@ -827,6 +901,12 @@ export class Viewport {
     this.renderer.render(this.scene, this.camera);
     return this.canvas.toDataURL('image/png');
   }
+}
+
+/** Start of a depth range of `depth` pixels centred as close to `center` as whole pixels allow. */
+export function depthStart(center, depth, snap = true) {
+  const f = center - depth / 2;
+  return snap ? Math.floor(f + 0.5) : f;
 }
 
 export function fmt(x) {

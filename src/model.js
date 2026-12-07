@@ -71,6 +71,15 @@ export function setLocalFromMatrix(node, m) {
   node.rotation = [e.x, e.y, e.z].map((a) => r4(a / DEG));
 }
 
+/** True when a matrix (elements array) only rotates by multiples of 90° (boxes stay grid-aligned). */
+export function isAxisAligned(e) {
+  for (const i of [0, 1, 2, 4, 5, 6, 8, 9, 10]) {
+    const v = Math.abs(e[i]);
+    if (v > 1e-6 && Math.abs(v - 1) > 1e-6) return false;
+  }
+  return true;
+}
+
 function reflection(axis) {
   const s = [1, 1, 1];
   s[axis] = -1;
@@ -168,6 +177,37 @@ export class SceneDoc {
     else list.splice(index, 0, id);
     if (world) setLocalFromMatrix(node, this.parentWorldMatrix(id).invert().multiply(world));
     return true;
+  }
+
+  /**
+   * Make a node pixel perfect in the workspace: whole-pixel sizes and box offsets, and its
+   * geometry moved (by less than a pixel) so it sits on the world pixel grid. Grid-aligned
+   * cubes get their box corner on the grid; rotated cubes and groups get their pivot on it.
+   * Recurses into groups. Returns the number of nodes that moved or changed.
+   */
+  snapToPixels(id) {
+    const n = this.nodes.get(id);
+    let changed = 0;
+    const round = (a) => a.map((v) => Math.round(v));
+    if (n.type === 'cube') {
+      const f = round(n.from), s = round(n.size).map((v) => Math.max(0, v));
+      if (f.some((v, i) => v !== n.from[i]) || s.some((v, i) => v !== n.size[i])) changed++;
+      n.from = f;
+      n.size = s;
+    }
+    const world = this.worldMatrix(id);
+    const anchor = n.type === 'cube' && isAxisAligned(world.elements)
+      ? new THREE.Vector3(...n.from).applyMatrix4(world)
+      : new THREE.Vector3().setFromMatrixPosition(world);
+    const delta = new THREE.Vector3(Math.round(anchor.x), Math.round(anchor.y), Math.round(anchor.z)).sub(anchor);
+    if (delta.lengthSq() > 1e-12) {
+      const pivotW = new THREE.Vector3().setFromMatrixPosition(world).add(delta);
+      const local = pivotW.applyMatrix4(this.parentWorldMatrix(id).invert());
+      n.pivot = local.toArray().map(r4);
+      changed++;
+    }
+    if (n.type === 'group') for (const c of n.children) changed += this.snapToPixels(c);
+    return changed;
   }
 
   /** Mirror a node (and everything in it) across the workspace plane through 0 on `axis`. */
